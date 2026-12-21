@@ -7,6 +7,8 @@ Package [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) (DSH 
 Install one APK and start using it: **no Termux, no proot, and no computer required**. The entire runtime (Node, bash, ripgrep, coreutils) is embedded in the APK.
 Device control (screen reading / taps / text input) needs an elevation channel: **Shizuku (recommended, no root) or root** — see “Device capabilities” below.
 
+> **The official signing key changed in 1.1.0.** Upgrading from 1.0.26 or earlier cannot be done in place; uninstalling clears app-private data (sessions, attachments, etc.). Export/pack your sessions before upgrading—steps are in the [v1.1.0 release notes](https://github.com/yhm080315-sudo/dsh-android/releases/tag/v1.1.0).
+
 > **Status**: Working. Verified on a Xiaomi 2509FPN0BC / Android 17 (screenshots, taps, file reads and writes, image uploads, and the plugin system all work).
 > **Tradeoff**: `targetSdk` must be 28, so the app **cannot be published on Google Play**. See [docs/en/PITFALLS.md](docs/en/PITFALLS.md) for the reasons.
 
@@ -17,7 +19,7 @@ Device control (screen reading / taps / text input) needs an elevation channel: 
 - **The WebView runs the actual DSH web interface**—built from the same source code, rather than a rewrite
 - The main interface, plugins, themes, and agents are all the same as on desktop
 - An additional built-in **device control interface** (screenshots / taps / swipes / text input / OCR / launching apps), routed per capability through Shizuku or `su`
-- Sessions, attachments, and credentials are stored in the app's private directory and survive upgrades
+- Sessions, attachments, and credentials are stored in the app's private directory and survive same-key upgrades (see the 1.0.26 → 1.1.0 note above for the signing-key change)
 - The **native startup console also supports custom colors and background images**; just edit a text file on the phone, with no need to rebuild the APK
 
 ---
@@ -76,24 +78,25 @@ Version numbers are defined in exactly one place: the **`VERSION`** file at the 
 `AndroidManifest.xml`, and documentation all read from it, instead of maintaining duplicate definitions.
 
 ```
-APP_VERSION=1.0.1            This project's version (corresponding to Git tag v1.0.1)
-APP_VERSION_CODE=10001       Android versionCode (= 1*10000 + 0*100 + 1)
-DSH_VERSION=0.2.0-rc.2       Embedded DeepSeek Harness version
+APP_VERSION=1.1.0            This project's version (corresponding to Git tag v1.1.0)
+APP_VERSION_CODE=10100       Android versionCode (= 1*10000 + 1*100 + 0)
+DSH_VERSION=0.2.2-rc.5       Embedded DeepSeek Harness version
 ```
 
-The APK's `versionName` includes both versions: **`1.0.1+dsh.0.2.0-rc.2`**,
-and the output filename is `DSH-Android-v1.0.1-dsh0.2.0-rc.2.apk`.
+The APK's `versionName` includes both versions: **`1.1.0+dsh.0.2.2-rc.5`**,
+and the output filename is `DSH-Android-v1.1.0-dsh0.2.2-rc.5.apk`.
 The app's startup log also prints a line in the form `versions: app … · dsh …`—
 when reporting a bug, this line identifies the version of each layer.
 
-**SHA-256 signing certificate fingerprint for released APKs (to verify the authenticity of downloads):**
+**SHA-256 signing certificate fingerprints for released APKs (to verify the authenticity of downloads):**
 
 ```
-76:F0:49:3B:E7:75:8E:94:4F:30:A0:6D:65:95:DE:70:B7:24:FF:B0:D1:C4:B4:8F:90:FD:CF:B5:11:D5:4B:B9
+1.1.0 and later:  39:A5:81:A1:97:43:29:1C:2E:38:8F:19:90:CF:0C:FF:5A:B9:DA:55:D6:34:5A:E0:B8:11:33:25:B9:67:66:58
+1.0.26 and earlier: 76:F0:49:3B:E7:75:8E:94:4F:30:A0:6D:65:95:DE:70:B7:24:FF:B0:D1:C4:B4:8F:90:FD:CF:B5:11:D5:4B:B9
 ```
 
 ```bash
-apksigner verify --print-certs DSH-Android-v1.0.1-dsh0.2.0-rc.2.apk | grep "SHA-256 digest"
+apksigner verify --print-certs DSH-Android-v1.1.0-dsh0.2.2-rc.5.apk | grep "SHA-256 digest"
 ```
 
 ⚠️ **If you installed an official APK, you cannot upgrade it in place with an APK you build yourself**—the signatures differ, so Android will refuse the installation.
@@ -140,7 +143,7 @@ Each patch can be applied repeatedly (it matches anchor strings and skips patche
 
 ### Startup sequence
 
-1. Unpack `assets/runtime.tar.gz` into `files/runtime/` (about 600 MB after extraction)
+1. Unpack `assets/runtime.tar.gz` into `files/runtime/` (about 1.3 GB after extraction)
 2. Set up `$DSH_HOME/profiles/web/node_modules` (a real directory with a view built from symbolic links)
 3. Sideload `/sdcard/DSH/plugins/*.tgz` (optional plugins)
 4. Start `node dsh/lib/bin.js web --port 3220`
@@ -263,7 +266,7 @@ No. Android 10+'s W^X policy prevents apps from executing files they have writte
 
 **Q: Why is the APK so large?**
 It embeds the full Node.js runtime (45 MB), DSH and its dependencies, plus a set of coreutils.
-The extracted size is about 600 MB, so the first launch takes a few seconds to unpack it.
+The extracted size is about 1.3 GB, so the first launch takes a few seconds to unpack it.
 
 **Q: Can iOS be supported?**
 No. iOS does not allow fork/exec or execution of dynamically generated code, so the premise of this approach does not hold.
@@ -306,7 +309,7 @@ so you will need to re-enter your API key after uninstalling and reinstalling. D
 |---|---|
 | **No iOS** | iOS does not allow fork/exec, making this approach fundamentally unsuitable |
 | **Cannot publish on Play** | See targetSdk 28 above |
-| **Large APK** | About 130–180 MB (embeds the entire Node runtime) |
+| **Large APK** | About 310 MB (embeds the entire Node runtime) |
 | **Native modules** | npm packages that depend on precompiled `.node` files have no Android version and must be handled manually |
 | **Slow first launch** | Extraction takes about 6 seconds (one-time) |
 

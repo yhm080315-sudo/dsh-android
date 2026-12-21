@@ -6,6 +6,8 @@
 装一个 APK 就能用：**不需要 Termux、不需要 proot、不需要电脑**。运行时（Node、bash、ripgrep、coreutils）全部内嵌在 APK 里。
 设备操控（看屏幕/点按/输入）需要一条提权通道。**不装任何东西也能用**：打开无障碍 + 授权一次投屏即可；想要更省事可以装 Shizuku；有 root 也支持。详见「设备能力」一节。
 
+> **1.1.0 更换了官方签名证书。** 从 1.0.26 及更早版本升级不能覆盖安装；卸载旧版会清空 App 私有数据（会话、附件等）。升级前请先导出/打包会话——步骤见 [v1.1.0 Release](https://github.com/yhm080315-sudo/dsh-android/releases/tag/v1.1.0)。
+
 > **状态**：可用。已在小米 2509FPN0BC / Android 17 上验证（截屏、点按、文件读写、图片上传、插件系统均正常）。
 > **代价**：`targetSdk` 必须是 28，因此**无法上架 Google Play**。原因见 [docs/PITFALLS.md](docs/PITFALLS.md)。
 
@@ -16,7 +18,7 @@
 - **WebView 里是真正的 DSH Web 界面**——不是重写的，是同源代码
 - 主界面、插件、皮肤、agent 全部跟桌面端一致
 - 额外内置一块**设备控制接口**（截屏 / 点按 / 滑动 / 输入 / OCR / 启动应用），走 `su` 通道
-- 会话、附件、凭据都存在应用私有目录，升级不丢
+- 会话、附件、凭据都存在应用私有目录，同签名版本之间升级不丢（1.0.26 → 1.1.0 的签名变更见顶部说明）
 - 启动时那块**原生控制台也能换色、加背景图**，改手机上的一个文本文件即可，不用重新打包
 
 ---
@@ -76,24 +78,25 @@ bash scripts/build-app.sh
 `AndroidManifest.xml` 和文档都从它读，不在两处各写一遍。
 
 ```
-APP_VERSION=1.0.19           本项目版本（对应 Git tag v1.0.19）
-APP_VERSION_CODE=10019       Android versionCode（= 1*10000 + 0*100 + 19；清单里也要改，aapt2 的 --version-code 只在清单没写时生效）
-DSH_VERSION=0.2.1-rc.2       内嵌的 DeepSeek Harness 版本
+APP_VERSION=1.1.0           本项目版本（对应 Git tag v1.1.0）
+APP_VERSION_CODE=10100       Android versionCode（= 1*10000 + 1*100 + 0；清单里也要改，aapt2 的 --version-code 只在清单没写时生效）
+DSH_VERSION=0.2.2-rc.5       内嵌的 DeepSeek Harness 版本
 ```
 
-APK 的 `versionName` 把两层都带上：**`1.0.19+dsh.0.2.1-rc.2`**，
-产物名为 `DSH-Android-v1.0.19-dsh0.2.1-rc.2.apk`。
+APK 的 `versionName` 把两层都带上：**`1.1.0+dsh.0.2.2-rc.5`**，
+产物名为 `DSH-Android-v1.1.0-dsh0.2.2-rc.5.apk`。
 应用启动日志里也会打一行 `versions: app … · dsh …`——
 报 bug 时看这行就知道是哪一层的版本。
 
 **已发布 APK 的签名证书 SHA-256（用于校验下载物真伪）：**
 
 ```
-76:F0:49:3B:E7:75:8E:94:4F:30:A0:6D:65:95:DE:70:B7:24:FF:B0:D1:C4:B4:8F:90:FD:CF:B5:11:D5:4B:B9
+1.1.0 及以后：39:A5:81:A1:97:43:29:1C:2E:38:8F:19:90:CF:0C:FF:5A:B9:DA:55:D6:34:5A:E0:B8:11:33:25:B9:67:66:58
+1.0.26 及以前：76:F0:49:3B:E7:75:8E:94:4F:30:A0:6D:65:95:DE:70:B7:24:FF:B0:D1:C4:B4:8F:90:FD:CF:B5:11:D5:4B:B9
 ```
 
 ```bash
-apksigner verify --print-certs DSH-Android-v1.0.19-dsh0.2.1-rc.2.apk | grep "SHA-256 digest"
+apksigner verify --print-certs DSH-Android-v1.1.0-dsh0.2.2-rc.5.apk | grep "SHA-256 digest"
 ```
 
 ⚠️ **装过官方 APK 的人无法用自己构建的 APK 覆盖升级**——签名不同，Android 会拒绝安装，
@@ -140,7 +143,7 @@ bash patches/apply-payload-patches.sh <runtime 目录>
 
 ### 启动流程
 
-1. 解包 `assets/runtime.tar.gz` 到 `files/runtime/`（约 600 MB，解压后）
+1. 解包 `assets/runtime.tar.gz` 到 `files/runtime/`（约 1.3 GB，解压后）
 2. 建立 `$DSH_HOME/profiles/web/node_modules`（真目录 + 符号链接视图）
 3. 侧载 `/sdcard/DSH/plugins/*.tgz`（可选插件）
 4. 启动 `node dsh/lib/bin.js web --port 3220`
@@ -268,7 +271,7 @@ Termux 路线（Termux + proot-distro）能跑任何 Linux 程序，代价是：
 
 **Q：为什么 APK 这么大？**
 内嵌了完整的 Node.js（45 MB）+ DSH 及其依赖包 + 一批 coreutils。
-解压后约 600 MB，所以首次启动要解包几秒。
+解压后约 1.3 GB，所以首次启动要解包几秒。
 
 **Q：能不能支持 iOS？**
 不能。iOS 不允许 fork/exec，也不允许执行动态生成的代码，本方案的前提不成立。
@@ -311,7 +314,7 @@ mkdir -p /sdcard/DSH/.dsh-state && touch /sdcard/DSH/.dsh-state/NO-BACKUP
 |---|---|
 | **无 iOS** | iOS 不允许 fork/exec，本方案根本性不适用 |
 | **无法上架 Play** | 见上文 targetSdk 28 |
-| **APK 很大** | 约 130–180 MB（内嵌整个 Node 运行时） |
+| **APK 很大** | 约 310 MB（内嵌整个 Node 运行时） |
 | **原生模块** | 任何依赖预编译 `.node` 的 npm 包都没有 Android 版本，需要自行处理 |
 | **首次启动慢** | 解包约 6 秒（一次性） |
 

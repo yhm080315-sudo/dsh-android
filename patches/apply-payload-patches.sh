@@ -3131,11 +3131,97 @@ patch(
     'P38c 附件别名：link(2) 被拒后先做符号链接，再回退复制',
 )
 
+# ── P39: 缺失的图片附件被当成模型传输失败，重试 5 次 ─────────────────────────
+# 导入旧会话时如果附件没有跟过来，DeepSeek 的 prepareImages 会在
+# attachments.readImageRequest 处抛 AttachmentError(ATTACHMENT_NOT_FOUND)；
+# generate() 只把 LlmError 原样抛出，其余异常都包装成
+# LlmError("DeepSeek Messages transport failed", "TRANSPORT")，于是被
+# llm-retry 默认重试 5 次，界面只看到“网络错误”。
+#
+# 这里在 prepareImages 阶段把缺失图片换成明确的文本占位符，不再发图片、
+# 不再抛错；其它 AttachmentError 则改抛带自身错误码的 LlmError（非 TRANSPORT，
+# 不参与重试）。会话日志本身不被修改；附件以后补回来时会重新生效。
+patch(
+    "@deepseek-ai/dsh-llm-deepseek/lib/index.js",
+    """async function prepareImages(history, connection, modelId, attachments, access, signal) {""",
+    """/* P39: missing image attachments become text placeholders, not TRANSPORT retries. */
+function isAttachmentFailure(error) {
+\treturn error !== null && typeof error === "object" && error.name === "AttachmentError" && typeof error.code === "string" && error.code.length > 0;
+}
+function isMissingImageAttachment(error) {
+\treturn isAttachmentFailure(error) && error.code === "ATTACHMENT_NOT_FOUND";
+}
+function unavailableImageText(ref) {
+\treturn `[image omitted: the local attachment ${String(ref.attachmentId)} is missing on this device. Ask the user to attach the image again if it is needed; do not assume its contents.]`;
+}
+function replaceUnavailableImages(messages, unavailable) {
+\treturn messages.map((message) => {
+\t\tlet next;
+\t\tfor (const [index, block] of message.content.entries()) {
+\t\t\tif (block.type === "image" && unavailable.has(block.attachment.attachmentId)) {
+\t\t\t\tnext ??= message.content.slice(0, index);
+\t\t\t\tnext.push({
+\t\t\t\t\ttype: "text",
+\t\t\t\t\ttext: unavailableImageText(block.attachment)
+\t\t\t\t});
+\t\t\t\tcontinue;
+\t\t\t}
+\t\t\tnext?.push(block);
+\t\t}
+\t\treturn next === void 0 ? message : {
+\t\t\t...message,
+\t\t\tcontent: next
+\t\t};
+\t});
+}
+async function prepareImages(history, connection, modelId, attachments, access, signal) {""",
+    "function isMissingImageAttachment(error) {",
+    "P39a 缺失图片：占位函数与图片替换",
+)
+
+patch(
+    "@deepseek-ai/dsh-llm-deepseek/lib/index.js",
+    """\tfor (const message of messages) for (const ref of imageRefs(message.content)) if (!versions.has(ref.attachmentId)) versions.set(ref.attachmentId, await attachments.readImageRequest(ref, resolveRequestImageTarget(model, ref), signal));
+\tassertImagesFit(messages, versions, connection, "raw");
+\treturn {
+\t\tmessages,
+\t\tversions
+\t};
+}""",
+    """\tconst unavailable = /* @__PURE__ */ new Set();
+\tfor (const message of messages) for (const ref of imageRefs(message.content)) {
+\t\tif (versions.has(ref.attachmentId) || unavailable.has(ref.attachmentId)) continue;
+\t\ttry {
+\t\t\tversions.set(ref.attachmentId, await attachments.readImageRequest(ref, resolveRequestImageTarget(model, ref), signal));
+\t\t} catch (error) {
+\t\t\tif (isMissingImageAttachment(error)) {
+\t\t\t\tunavailable.add(ref.attachmentId);
+\t\t\t\tcontinue;
+\t\t\t}
+\t\t\tif (isAttachmentFailure(error)) throw new LlmError(error.message || "DeepSeek Messages image attachment is unavailable", error.code, { cause: error });
+\t\t\tthrow error;
+\t\t}
+\t}
+\tconst effective = unavailable.size === 0 ? messages : replaceUnavailableImages(messages, unavailable);
+\tassertImagesFit(effective, versions, connection, "raw");
+\treturn {
+\t\tmessages: effective,
+\t\tversions
+\t};
+}""",
+    "const unavailable = /* @__PURE__ */ new Set();",
+    "P39b 缺失图片：prepareImages 读取失败时占位，不误报 TRANSPORT",
+)
+
 # ── 必成清单：没落地就不是"少个功能"，而是产物直接不可用 ────────────────────
 # patch() 的失败默认只是记一行「跳过」，脚本照样退出 0 —— 以前正是这样让坏产物
 # 一路走到打包。这里列出「缺了就废」的条目：只要它不是"已打过"，就以非 0 退出。
 # 「已打过」是合法的（第二遍复验就是这个状态），所以只拦 missing / anchor。
 MUST_APPLY = {
+    "P39a 缺失图片：占位函数与图片替换":
+        "P39 没落地：缺失的图片附件仍会抛 AttachmentError，被包装成 TRANSPORT 并重试 5 次",
+    "P39b 缺失图片：prepareImages 读取失败时占位，不误报 TRANSPORT":
+        "P39 没落地：缺失图片仍会把整轮模型请求打成「DeepSeek Messages transport failed」",
     "P38a 附件别名：node:path 需要 relative":
         "P38 没落地：写侧仍会为每个文件附件落第二份拷贝（Android 上 link(2) 被 SELinux 拒绝）",
     "P38b 附件别名：node:fs/promises 需要 symlink":

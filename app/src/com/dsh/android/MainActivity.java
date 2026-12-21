@@ -142,6 +142,12 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         // service) keeps it alive across WebView reloads.
         DeviceServer.setContext(this);
         DeviceServer.startOnce(getFilesDir());
+        // 灵动岛/胶囊：提前尝试 root 自动授悬浮窗；Android 16+ 同时具备 Live Updates 通知。
+        try {
+            IslandController.init(this);
+        } catch (Throwable t) {
+            logLine("island: init failed: " + t);
+        }
         // Shizuku answers asynchronously: the binder may arrive after onCreate, and
         // the user's allow/deny comes back through this listener, not onActivityResult.
         try {
@@ -174,6 +180,12 @@ public class MainActivity extends Activity implements NodeServer.Listener {
             requestPermissions(new String[]{
                     "android.permission.READ_EXTERNAL_STORAGE",
                     "android.permission.WRITE_EXTERNAL_STORAGE"}, 1);
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            // 悬浮岛拿不到或被系统忽略时，状态通知（含 Android 16 Live Updates）是兜底通道。
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
         }
         if (diagnostics) {
             describeRuntime();
@@ -505,6 +517,167 @@ public class MainActivity extends Activity implements NodeServer.Listener {
                 });
             }
         }, "dsh-probe").start();
+    }
+
+    // ---- session export / import (1.1.0) ------------------------------------
+
+    private java.io.File dshHomeUi() {
+        return new java.io.File(new java.io.File(getFilesDir(), "home"), ".dsh");
+    }
+
+    private void showSessionsDialog(String title, String message) {
+        logLine(message);
+        try {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setMessage(message)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+        } catch (Throwable t) {
+            if (statusView != null) statusView.setText(message);
+        }
+    }
+
+    /** 导出会话：tar.gz 落到 /sdcard/DSH/exports（不可写则 App 私有 exports/）。 */
+    private void exportSessionsUi() {
+        showLog();
+        logLine("sessions: exporting ...");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String title = getString(R.string.sessions_export_title);
+                try {
+                    File dir = new File(SessionBackup.DEFAULT_EXPORT_DIR);
+                    if (!dir.isDirectory() && !dir.mkdirs()) {
+                        dir = new File(getFilesDir(), "exports");
+                    }
+                    SessionBackup.ExportResult r = SessionBackup.exportSessions(
+                            dshHomeUi(), dir, null, BuildConfig.APP_VERSION, BuildConfig.DSH_VERSION);
+                    final String msg = getString(R.string.sessions_exported,
+                            r.path, r.sessions, r.attachments, String.valueOf(r.bytes));
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (statusView != null) statusView.setText(msg);
+                            showSessionsDialog(title, msg);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    final String msg = getString(R.string.sessions_export_failed,
+                            String.valueOf(t.getMessage()));
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            showSessionsDialog(title, msg);
+                        }
+                    });
+                }
+            }
+        }, "dsh-sessions-export").start();
+    }
+
+    /** 导入会话：列出 exports / Download / work/1.1.0 下的 dsh-sessions-*.tar.gz 供选择。 */
+    private void importSessionsUi() {
+        showLog();
+        final java.util.List<File> found = new java.util.ArrayList<File>();
+        String[] dirs = {SessionBackup.DEFAULT_EXPORT_DIR, "/sdcard/Download",
+                "/sdcard/DSH/work/1.1.0"};
+        for (String dir : dirs) {
+            File[] list = new File(dir).listFiles();
+            if (list == null) {
+                continue;
+            }
+            for (File f : list) {
+                String n = f.getName();
+                if (f.isFile() && n.startsWith("dsh-sessions-")
+                        && (n.endsWith(".tar.gz") || n.endsWith(".tgz"))) {
+                    found.add(f);
+                }
+            }
+        }
+        java.util.Collections.sort(found, new java.util.Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                return Long.compare(b.lastModified(), a.lastModified());
+            }
+        });
+        if (found.isEmpty()) {
+            showSessionsDialog(getString(R.string.sessions_import_title),
+                    getString(R.string.sessions_import_none));
+            return;
+        }
+        final String[] labels = new String[found.size()];
+        for (int i = 0; i < found.size(); i++) {
+            File f = found.get(i);
+            labels[i] = f.getName() + "\n" + f.getParent();
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(getString(R.string.sessions_import_pick))
+                .setItems(labels, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        confirmImportSessions(found.get(which));
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void confirmImportSessions(final File file) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(getString(R.string.sessions_import_confirm_title))
+                .setMessage(getString(R.string.sessions_import_confirm, file.getAbsolutePath()))
+                .setPositiveButton(getString(R.string.sessions_import_merge),
+                        new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface dialog, int which) {
+                                runImportSessions(file, false);
+                            }
+                        })
+                .setNeutralButton(getString(R.string.sessions_import_overwrite),
+                        new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface dialog, int which) {
+                                runImportSessions(file, true);
+                            }
+                        })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void runImportSessions(final File file, final boolean overwrite) {
+        logLine("sessions: importing " + file.getAbsolutePath()
+                + (overwrite ? " (overwrite)" : " (skip existing)") + " ...");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String title = getString(R.string.sessions_import_title);
+                try {
+                    SessionBackup.ImportResult r = SessionBackup.importSessions(
+                            dshHomeUi(), file.getAbsolutePath(), overwrite);
+                    final String base = getString(R.string.sessions_imported,
+                            r.imported, r.skipped, r.total, r.attachmentsImported,
+                            r.attachmentsSkipped, r.attachmentsTotal, r.path);
+                    final String msg = base + (r.restartRequired ? "\n" + r.note : "");
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (statusView != null) statusView.setText(base);
+                            showSessionsDialog(title, msg);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    final String msg = getString(R.string.sessions_import_failed,
+                            String.valueOf(t.getMessage()));
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            showSessionsDialog(title, msg);
+                        }
+                    });
+                }
+            }
+        }, "dsh-sessions-import").start();
     }
 
     /** Print what the app can see of its own extracted runtime. */
@@ -869,6 +1042,24 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         });
         logPanel.addView(storageButton);
 
+        Button exportSessionsButton = action(getString(R.string.sessions_export_button), false);
+        exportSessionsButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                exportSessionsUi();
+            }
+        });
+        logPanel.addView(exportSessionsButton);
+
+        Button importSessionsButton = action(getString(R.string.sessions_import_button), false);
+        importSessionsButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                importSessionsUi();
+            }
+        });
+        logPanel.addView(importSessionsButton);
+
         probeButton = action(getString(R.string.run_self_check), false);
         probeButton.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -1076,6 +1267,11 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         applyBackgroundIfNeeded();
         // A grant may have landed while the app was in the background.
         reportPrivilege(false);
+        try {
+            IslandController.onActivityResumed(this);
+        } catch (Throwable t) {
+            logLine("island: resume failed: " + t);
+        }
         updatePrivilegeView();
         /*
          * Coming back to the foreground is a view event, not a harness event.

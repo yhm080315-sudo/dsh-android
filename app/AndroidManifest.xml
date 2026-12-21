@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dsh.android"
-    android:versionCode="10024"
-    android:versionName="1.0.24+dsh.0.2.1-rc.2">
+    android:versionCode="10100"
+    android:versionName="1.1.0+dsh.0.2.2-rc.5">
 
     <!-- targetSdk 28 keeps the pre-Android-10 exec-from-app-data policy that the
          bundled runtime depends on: the harness runs ELF binaries out of the
@@ -19,6 +19,12 @@
          foreground services; the node process is kept alive as a data-sync job. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16+ Live Updates（Notification.ProgressStyle + promoted ongoing）。
+         ordinary 权限；系统不支持时列出也无害。 -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- 灵动岛/胶囊自绘悬浮层（TYPE_APPLICATION_OVERLAY）；未授权时由 root appops 自动授予，
+         失败则回退到通知。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Declared by Shizuku's provider library. It lets the Shizuku manager hand
          this app the privileged binder after the user authorises it; the app

@@ -24,6 +24,20 @@
     <string name="runtime_ready">已就绪：%1$s</string>
     <string name="runtime_exited">运行环境已退出（代码 %1$d），详见日志</string>
     <string name="open_file">打开 %1$s</string>
+    <string name="sessions_export_button">导出会话</string>
+    <string name="sessions_import_button">导入会话</string>
+    <string name="sessions_export_title">导出会话</string>
+    <string name="sessions_exported">已导出 %2$d 个会话、%3$d 个附件到 %1$s（%4$s 字节）</string>
+    <string name="sessions_export_failed">导出失败：%1$s</string>
+    <string name="sessions_import_title">导入会话</string>
+    <string name="sessions_import_pick">选择会话归档</string>
+    <string name="sessions_import_none">在 /sdcard/DSH/exports、Download、work/1.1.0 里没有找到 dsh-sessions-*.tar.gz</string>
+    <string name="sessions_import_confirm_title">导入会话</string>
+    <string name="sessions_import_confirm">归档：\n%1$s\n\n「合并」跳过已存在会话，附件只补缺失；「覆盖」替换同名会话（附件不会被覆盖）。</string>
+    <string name="sessions_import_merge">合并（跳过已存在）</string>
+    <string name="sessions_import_overwrite">覆盖已存在</string>
+    <string name="sessions_imported">已导入 %1$d 个、跳过 %2$d 个（共 %3$d 个会话）；附件导入 %4$d 个、跳过 %5$d 个（共 %6$d 个）\n%7$s</string>
+    <string name="sessions_import_failed">导入失败：%1$s</string>
 
     <!-- 提权路由（1.0.19）：每种能力一条通道 -->
     <string name="privilege_status">提权：%1$s</string>

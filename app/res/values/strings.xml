@@ -24,6 +24,20 @@
     <string name="runtime_ready">Ready: %1$s</string>
     <string name="runtime_exited">Runtime exited (code %1$d), see the log</string>
     <string name="open_file">Open %1$s</string>
+    <string name="sessions_export_button">Export sessions</string>
+    <string name="sessions_import_button">Import sessions</string>
+    <string name="sessions_export_title">Export sessions</string>
+    <string name="sessions_exported">Exported %2$d sessions and %3$d attachments to %1$s (%4$s bytes)</string>
+    <string name="sessions_export_failed">Export failed: %1$s</string>
+    <string name="sessions_import_title">Import sessions</string>
+    <string name="sessions_import_pick">Choose an archive</string>
+    <string name="sessions_import_none">No dsh-sessions-*.tar.gz found in /sdcard/DSH/exports, Download or work/1.1.0</string>
+    <string name="sessions_import_confirm_title">Import sessions</string>
+    <string name="sessions_import_confirm">Archive:\n%1$s\n\nMerge skips sessions that already exist and adds only missing attachments; Overwrite replaces sessions (existing attachments are never overwritten).</string>
+    <string name="sessions_import_merge">Merge (skip existing)</string>
+    <string name="sessions_import_overwrite">Overwrite existing</string>
+    <string name="sessions_imported">Imported %1$d, skipped %2$d (total %3$d); attachments imported %4$d, skipped %5$d (total %6$d)\n%7$s</string>
+    <string name="sessions_import_failed">Import failed: %1$s</string>
 
     <!-- Privilege routing (1.0.19): one channel per capability. -->
     <string name="privilege_status">Privilege: %1$s</string>

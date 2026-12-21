@@ -34,6 +34,7 @@ bash patches/apply-payload-patches.sh <目录>      # 或指定任意 runtime �
 | P24 | 凭据服务缺位或抛错时直读 `$DSH_HOME/.credentials.yaml` 的 `refs:`（只读，不进环境） | `dsh-llm-deepseek-api-key/lib/index.js` |
 | P25 | `fs/promises` 的 import 补上 `rename` / `copyFile` / `writeFile`（P3a 发布、P16d 重建要用，上游 import 里没有 → 新会话 `rename is not defined`） | `dsh-session-persistence-jsonl/lib/index.js` |
 | P26 | 老 WebView（内核 < Chrome 100）缺 `Promise.withResolvers` / `AbortSignal.any` / `throwIfAborted` 等新 API → 在 `dsh-web-frontend/dist/index.html` 的 `<title>` 后注入内联 polyfill（按 bundle 实际用到的 API 补，新内核上是空操作） | `@deepseek-ai/dsh-web-frontend/dist/index.html` |
+| P39 | 缺失的图片附件不再抛 `AttachmentError` 后被包装成 `TRANSPORT` 重试 5 次：`prepareImages` 把缺失图片换成明确的文本占位符；其他 `AttachmentError` 改抛带自身错误码的 `LlmError`（非 TRANSPORT） | `dsh-llm-deepseek/lib/index.js` |
 
 ## 未自动覆盖（需手工处理，见 docs/PITFALLS.md）
 

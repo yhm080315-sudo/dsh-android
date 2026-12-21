@@ -1,0 +1,29 @@
+{
+  "name": "dsh-session-backup",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "description": "会话导出/导入：注册 sessions_export 与 sessions_import 工具，把 ~/.dsh/sessions、storages/workspace.json 与 attachments/v1 打成 tar.gz，或从归档合并恢复。",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "meta": {
+    "title": "会话导出/导入 (Session Backup)",
+    "description": "让 AI 调用 sessions_export / sessions_import：打包全部会话、workspace 状态与附件库，或从 tar.gz 导入恢复（跳过已存在 / 可选覆盖）。"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "check.mjs",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": ">=0.2.1-0 <0.3.0"
+  }
+}

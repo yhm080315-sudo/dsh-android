@@ -468,6 +468,12 @@ final class DeviceServer {
                 asrStatus(socket);
             } else if (path.equals("/device/asr/model")) {
                 asrModel(socket, req.query);
+            } else if (path.equals("/device/island")) {
+                island(socket, req);
+            } else if (path.equals("/device/sessions/export")) {
+                sessionsExport(socket, req);
+            } else if (path.equals("/device/sessions/import")) {
+                sessionsImport(socket, req);
             } else if (path.equals("/device/top")) {
                 simple(socket, DeviceShell.exec(
                         "dumpsys activity activities | grep -m1 topResumedActivity", 30000));
@@ -510,6 +516,10 @@ final class DeviceServer {
         sb.append("                                             (raw stdout, X-Exit-Code header)\n");
         sb.append("  GET /device/top                            current foreground activity\n");
         sb.append("  GET /device/ocr[?lang=chi_sim+eng]         OCR the screen (needs OCR runtime)\n");
+        sb.append("  POST /device/island                        island state JSON {state,text,detail,ts}\n");
+        sb.append("  GET/POST /device/sessions/export           tar.gz of sessions + workspace + attachments/v1\n");
+        sb.append("                                             -> /sdcard/DSH/exports/dsh-sessions-<stamp>.tar.gz\n");
+        sb.append("  POST /device/sessions/import               JSON {path, overwrite?}: restore an export (skip existing)\n");
         sb.append("  POST /device/asr[?language=auto|zh|en|yue|ja|ko]  local speech-to-text, body = WAV\n");
         sb.append("  GET /device/asr/status                     ASR engine / model / download state (JSON)\n");
         sb.append("  GET /device/asr/model?action=download|status|cancel  fetch the on-device model\n");
@@ -633,6 +643,276 @@ final class DeviceServer {
     }
 
     /** 引擎、模型文件、下载进度一起给出，插件拿它决定 UI 状态。 */
+    /**
+     * POST /device/island —— harness 插件 dsh-island 推送干活状态。
+     *
+     * 鉴权在 handle() 里已经统一做过（X-Device-Token）。body 是一个很小的 JSON：
+     * {"state":"thinking|tool|reconnecting|done|error|idle","text":"…","detail":"…","ts":…}。
+     * 这里手写一个最小 JSON 字符串字段解析器（没有 org.json 之外的依赖，而 org.json
+     * 在不同 Android 版本行为有差异），只取三个字符串字段交给 IslandController。
+     */
+    private void island(Socket socket, Request req) throws Exception {
+        if (!"POST".equalsIgnoreCase(req.method)) {
+            throw new BadRequest("use POST /device/island");
+        }
+        byte[] raw = req.body == null ? new byte[0] : req.body;
+        if (raw.length > 8192) {
+            throw new BadRequest("island body too large");
+        }
+        String body = new String(raw, "UTF-8");
+        String state = jsonStringField(body, "state");
+        String text = jsonStringField(body, "text");
+        String detail = jsonStringField(body, "detail");
+        // 1.1.0：turn/start 的毫秒 epoch（本轮用户消息时间）；缺失/非法按 0，走旧逻辑。
+        long startedAt = jsonNumberField(body, "startedAt");
+        if (state == null || state.trim().isEmpty()) {
+            throw new BadRequest("missing state");
+        }
+        if (state.length() > 32) state = state.substring(0, 32);
+        if (text != null && text.length() > 120) text = text.substring(0, 120);
+        if (detail != null && detail.length() > 300) detail = detail.substring(0, 300);
+        android.content.Context ctx = appContext;
+        if (ctx != null) {
+            IslandController.update(ctx, state, text == null ? "" : text, detail == null ? "" : detail,
+                    startedAt);
+        }
+        String ok = "{\"ok\":true,\"state\":\"" + state.replace("\"", "") + "\"}";
+        send(socket, 200, "application/json; charset=utf-8", ok.getBytes("UTF-8"));
+    }
+
+    /** 从扁平 JSON 对象里取字符串字段（支持标准转义，包括 \\uXXXX）；找不到返回 null。 */
+    private static String jsonStringField(String json, String key) {
+        if (json == null) return null;
+        String needle = "\"" + key + "\"";
+        int from = 0;
+        while (true) {
+            int k = json.indexOf(needle, from);
+            if (k < 0) return null;
+            int i = skipWs(json, k + needle.length());
+            if (i >= json.length() || json.charAt(i) != ':') {
+                from = k + needle.length();
+                continue;
+            }
+            i = skipWs(json, i + 1);
+            if (i >= json.length() || json.charAt(i) != '"') return null;
+            i++;
+            StringBuilder sb = new StringBuilder();
+            while (i < json.length()) {
+                char c = json.charAt(i++);
+                if (c == '"') return sb.toString();
+                if (c != '\\') {
+                    sb.append(c);
+                    continue;
+                }
+                if (i >= json.length()) return sb.toString();
+                char esc = json.charAt(i++);
+                switch (esc) {
+                    case '"': sb.append('"'); break;
+                    case '\\': sb.append('\\'); break;
+                    case '/': sb.append('/'); break;
+                    case 'b': sb.append('\b'); break;
+                    case 'f': sb.append('\f'); break;
+                    case 'n': sb.append('\n'); break;
+                    case 'r': sb.append('\r'); break;
+                    case 't': sb.append('\t'); break;
+                    case 'u':
+                        if (i + 4 <= json.length()) {
+                            try {
+                                sb.append((char) Integer.parseInt(json.substring(i, i + 4), 16));
+                            } catch (NumberFormatException ignored) {
+                            }
+                            i += 4;
+                        }
+                        break;
+                    default:
+                        sb.append(esc);
+                        break;
+                }
+            }
+            return sb.toString();
+        }
+    }
+
+    /**
+     * POST /device/sessions/export（也可 GET）—— 把 $DSH_HOME/sessions、
+     * storages/workspace.json 与 attachments/v1（objects / file-objects / files）打成
+     * tar.gz，落到 /sdcard/DSH/exports/。
+     * body 可选 JSON {"note":"..."}。返回 {path, bytes, sessions, files, attachments,
+     * attachmentBytes, exportedAt}。
+     */
+    private void sessionsExport(Socket socket, Request req) throws Exception {
+        if (!"GET".equalsIgnoreCase(req.method) && !"POST".equalsIgnoreCase(req.method)) {
+            throw new BadRequest("use GET or POST /device/sessions/export");
+        }
+        String note = null;
+        if (req.body != null && req.body.length > 0) {
+            if (req.body.length > 8192) {
+                throw new BadRequest("export body too large");
+            }
+            note = jsonStringField(new String(req.body, "UTF-8"), "note");
+        }
+        if (note == null) {
+            note = req.query.get("note");
+        }
+        if (note != null && note.length() > 500) {
+            note = note.substring(0, 500);
+        }
+        try {
+            SessionBackup.ExportResult result = SessionBackup.exportSessions(
+                    harnessDshHome(), sessionsExportDir(), note,
+                    BuildConfig.APP_VERSION, BuildConfig.DSH_VERSION);
+            String body = "{\"ok\":true,\"path\":\"" + SessionBackup.json(result.path)
+                    + "\",\"bytes\":" + result.bytes
+                    + ",\"sessions\":" + result.sessions
+                    + ",\"files\":" + result.files
+                    + ",\"attachments\":" + result.attachments
+                    + ",\"attachmentBytes\":" + result.attachmentBytes
+                    + ",\"exportedAt\":\"" + SessionBackup.json(result.exportedAt) + "\"}";
+            send(socket, 200, "application/json; charset=utf-8", body.getBytes("UTF-8"));
+        } catch (Throwable t) {
+            send(socket, 500, "application/json; charset=utf-8",
+                    ("{\"error\":\"" + SessionBackup.json(String.valueOf(t.getMessage())) + "\"}")
+                            .getBytes("UTF-8"));
+        }
+    }
+
+    /**
+     * POST /device/sessions/import —— body/query: path（省略则用 exports 里最新的
+     * dsh-sessions-*.tar.gz），overwrite=true 覆盖已存在会话（默认跳过）。
+     * 返回 {imported, skipped, total, path, workspaceRestored, restartRequired,
+     * attachmentsTotal, attachmentsImported, attachmentsSkipped, attachmentBytes, note}。
+     */
+    private void sessionsImport(Socket socket, Request req) throws Exception {
+        if (!"POST".equalsIgnoreCase(req.method)) {
+            throw new BadRequest("use POST /device/sessions/import");
+        }
+        String path = req.query.get("path");
+        boolean overwrite = "true".equalsIgnoreCase(req.query.get("overwrite"))
+                || "1".equals(req.query.get("overwrite"));
+        if (req.body != null && req.body.length > 0) {
+            if (req.body.length > 8192) {
+                throw new BadRequest("import body too large");
+            }
+            String body = new String(req.body, "UTF-8");
+            String bodyPath = jsonStringField(body, "path");
+            if (bodyPath != null && !bodyPath.isEmpty()) {
+                path = bodyPath;
+            }
+            Boolean bodyOverwrite = jsonBoolField(body, "overwrite");
+            if (bodyOverwrite != null) {
+                overwrite = bodyOverwrite.booleanValue();
+            }
+        }
+        try {
+            SessionBackup.ImportResult r = SessionBackup.importSessions(
+                    harnessDshHome(), path, overwrite);
+            StringBuilder sb = new StringBuilder();
+            sb.append("{\"ok\":true,\"imported\":").append(r.imported)
+                    .append(",\"skipped\":").append(r.skipped)
+                    .append(",\"total\":").append(r.total)
+                    .append(",\"path\":\"").append(SessionBackup.json(r.path)).append("\"")
+                    .append(",\"overwrite\":").append(r.overwrite)
+                    .append(",\"workspaceRestored\":").append(r.workspaceRestored)
+                    .append(",\"restartRequired\":").append(r.restartRequired)
+                    .append(",\"attachmentsTotal\":").append(r.attachmentsTotal)
+                    .append(",\"attachmentsImported\":").append(r.attachmentsImported)
+                    .append(",\"attachmentsSkipped\":").append(r.attachmentsSkipped)
+                    .append(",\"attachmentBytes\":").append(r.attachmentBytes)
+                    .append(",\"note\":\"").append(SessionBackup.json(r.note)).append("\"")
+                    .append(",\"sessions\":[");
+            for (int i = 0; i < r.importedSessions.size(); i++) {
+                if (i > 0) sb.append(',');
+                sb.append('"').append(SessionBackup.json(r.importedSessions.get(i))).append('"');
+            }
+            sb.append("]}");
+            send(socket, 200, "application/json; charset=utf-8", sb.toString().getBytes("UTF-8"));
+        } catch (SessionBackup.ArchiveException bad) {
+            send(socket, 400, "application/json; charset=utf-8",
+                    ("{\"error\":\"" + SessionBackup.json(String.valueOf(bad.getMessage())) + "\"}")
+                            .getBytes("UTF-8"));
+        } catch (Throwable t) {
+            send(socket, 500, "application/json; charset=utf-8",
+                    ("{\"error\":\"" + SessionBackup.json(String.valueOf(t.getMessage())) + "\"}")
+                            .getBytes("UTF-8"));
+        }
+    }
+
+    /** 导出目录：优先 /sdcard/DSH/exports（用户可见），不可写时退到 App 私有目录。 */
+    private File sessionsExportDir() {
+        File dir = new File(SessionBackup.DEFAULT_EXPORT_DIR);
+        try {
+            if ((dir.isDirectory() || dir.mkdirs()) && dir.canWrite()) {
+                return dir;
+            }
+        } catch (Throwable ignored) {
+        }
+        File fallback = new File(filesDir, "exports");
+        fallback.mkdirs();
+        return fallback;
+    }
+
+    /** 从扁平 JSON 对象里取布尔字段（true/false）；找不到返回 null。 */
+    private static Boolean jsonBoolField(String json, String key) {
+        if (json == null) return null;
+        String needle = "\"" + key + "\"";
+        int from = 0;
+        while (true) {
+            int k = json.indexOf(needle, from);
+            if (k < 0) return null;
+            int i = skipWs(json, k + needle.length());
+            if (i >= json.length() || json.charAt(i) != ':') {
+                from = k + needle.length();
+                continue;
+            }
+            i = skipWs(json, i + 1);
+            if (json.startsWith("true", i)) return Boolean.TRUE;
+            if (json.startsWith("false", i)) return Boolean.FALSE;
+            return null;
+        }
+    }
+
+    /** 从扁平 JSON 对象里取数字字段（整数/浮点，也容忍带引号的数字）；找不到返回 0。 */
+    private static long jsonNumberField(String json, String key) {
+        if (json == null) return 0L;
+        String needle = "\"" + key + "\"";
+        int from = 0;
+        while (true) {
+            int k = json.indexOf(needle, from);
+            if (k < 0) return 0L;
+            int i = skipWs(json, k + needle.length());
+            if (i >= json.length() || json.charAt(i) != ':') {
+                from = k + needle.length();
+                continue;
+            }
+            i = skipWs(json, i + 1);
+            if (i < json.length() && json.charAt(i) == '"') i++;
+            int start = i;
+            while (i < json.length()) {
+                char c = json.charAt(i);
+                boolean numeric = (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E';
+                if (!numeric) break;
+                i++;
+            }
+            if (i == start) return 0L;
+            try {
+                double value = Double.parseDouble(json.substring(start, i));
+                if (Double.isNaN(value) || Double.isInfinite(value) || value < 0) return 0L;
+                return (long) value;
+            } catch (NumberFormatException e) {
+                return 0L;
+            }
+        }
+    }
+
+    private static int skipWs(String s, int i) {
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (c == ' ' || c == '\n' || c == '\r' || c == '\t') i++;
+            else break;
+        }
+        return i;
+    }
+
     private void asrStatus(Socket socket) throws Exception {
         send(socket, 200, "application/json",
                 SpeechBridge.get(filesDir).statusJson().getBytes("UTF-8"));

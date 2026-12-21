@@ -843,6 +843,19 @@ public class NodeServer extends Service {
              * 默认 dry-run，删除前先写 ~/.dsh/attachments/gc-<时间>.json。
              */
             {"attachment-maintenance", "dsh-attachment-maintenance"},
+            /*
+             * 灵动岛/胶囊工作状态。订阅 harness 的 agent 生命周期事件与 session/event，
+             * 映射成 thinking/tool/reconnecting/done/error，POST 到本机 loopback 桥的
+             * /device/island；App 侧的 IslandController 负责原生 Live Updates 通知、
+             * 自绘悬浮岛或普通通知降级。端口/令牌缺失时静默跳过，不影响 agent。
+             */
+            {"island", "dsh-island"},
+            /*
+             * 会话导出/导入（1.1.0）。注册 sessions_export / sessions_import 两个 agent 工具，
+             * 转发到 App 的 loopback 桥 /device/sessions/export|import（tar.gz 打包/解包、
+             * workspace.json 恢复、路径穿越与链接拒绝都在 App 侧实现）。
+             */
+            {"session-backup", "dsh-session-backup"},
     };
 
     private static final String[][] CLIENT_ROWS = {

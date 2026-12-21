@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 鲸鱼尾巴：按用户附件 78x73 图标重描；相对旧 path 绕 bbox 中心反向旋转 15° 并
+     把 bbox 精确居中到 46x46 视口 (23,23)，尾柄竖直、左右尾鳍水平对称。
+     自绘岛的 buildWhalePath() 使用同一份坐标。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="46"
+    android:viewportHeight="46">
+    <path
+        android:pathData="M6.22,7.64 C10.6,8.54 16.46,11.11 20.75,13.59 C26.32,13.13 33.69,11.67 39.78,13.14 C37.27,15.37 35.64,18.91 30.56,21.21 C27.81,22.56 25.55,23.79 24.95,25.4 L27.8,36.03 M6.22,7.64 C6.16,12.84 9.71,17.58 13.96,21.1 C16.67,23.48 18.73,25 19.38,25.86 C18.22,29.27 17.33,33.66 19.1,38.36"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+</vector>

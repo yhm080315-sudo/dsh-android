@@ -1,0 +1,29 @@
+{
+  "name": "dsh-island",
+  "version": "0.1.2",
+  "private": true,
+  "type": "module",
+  "description": "Android 灵动岛/胶囊工作状态：订阅 harness 的 agent 事件，把思考/执行命令/重连/完成/出错推给 App 的 /device/island。",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "meta": {
+    "title": "灵动岛工作状态 (dsh-island)",
+    "description": "把 DSH 的干活状态推到手机顶部的胶囊/灵动岛：鲸鱼尾巴 + 计时 + 工具名，无端口/令牌时静默跳过。"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "check.mjs",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/dsh-agent": ">=0.2.2-0 <0.3.0"
+  }
+}
