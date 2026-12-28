@@ -6,6 +6,8 @@
 装一个 APK 就能用：**不需要 Termux、不需要 proot、不需要电脑**。运行时（Node、bash、ripgrep、coreutils）全部内嵌在 APK 里。
 设备操控（看屏幕/点按/输入）需要一条提权通道。**不装任何东西也能用**：打开无障碍 + 授权一次投屏即可；想要更省事可以装 Shizuku；有 root 也支持。详见「设备能力」一节。
 
+> **1.2.1（DSH 0.4.0-rc.1）**：修复从侧边栏齿轮打开设置后侧边栏与设置重叠。
+>
 > **1.2.0（DSH 0.4.0-rc.1）**：内置 `dsh-purge-community` 1.9.4，`dsh-plugin-memory` 不随包发布。升级说明与文件校验见 [docs/RELEASE-1.2.0.md](docs/RELEASE-1.2.0.md)。
 
 > **1.1.0 更换了官方签名证书。** 从 1.0.26 及更早版本升级不能覆盖安装；卸载旧版会清空 App 私有数据（会话、附件等）。升级前请先导出/打包会话——步骤见 [v1.1.0 Release](https://github.com/yhm080315-sudo/dsh-android/releases/tag/v1.1.0)。
@@ -80,13 +82,13 @@ bash scripts/build-app.sh
 `AndroidManifest.xml` 和文档都从它读，不在两处各写一遍。
 
 ```
-APP_VERSION=1.2.0           本项目版本（对应 Git tag v1.2.0）
-APP_VERSION_CODE=10200       Android versionCode（= 1*10000 + 2*100 + 0；清单里也要改，aapt2 的 --version-code 只在清单没写时生效）
+APP_VERSION=1.2.1           本项目版本（对应 Git tag v1.2.1）
+APP_VERSION_CODE=10201       Android versionCode（= 1*10000 + 2*100 + 1；清单里也要改，aapt2 的 --version-code 只在清单没写时生效）
 DSH_VERSION=0.4.0-rc.1       内嵌的 DeepSeek Harness 版本
 ```
 
-APK 的 `versionName` 把两层都带上：**`1.2.0+dsh.0.4.0-rc.1`**，
-产物名为 `DSH-Android-v1.2.0-dsh0.4.0-rc.1.apk`。
+APK 的 `versionName` 把两层都带上：**`1.2.1+dsh.0.4.0-rc.1`**，
+产物名为 `DSH-Android-v1.2.1-dsh0.4.0-rc.1.apk`。
 应用启动日志里也会打一行 `versions: app … · dsh …`——
 报 bug 时看这行就知道是哪一层的版本。
 
@@ -98,7 +100,7 @@ APK 的 `versionName` 把两层都带上：**`1.2.0+dsh.0.4.0-rc.1`**，
 ```
 
 ```bash
-apksigner verify --print-certs DSH-Android-v1.2.0-dsh0.4.0-rc.1.apk | grep "SHA-256 digest"
+apksigner verify --print-certs DSH-Android-v1.2.1-dsh0.4.0-rc.1.apk | grep "SHA-256 digest"
 ```
 
 ⚠️ **装过官方 APK 的人无法用自己构建的 APK 覆盖升级**——签名不同，Android 会拒绝安装，

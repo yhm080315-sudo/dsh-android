@@ -4,7 +4,7 @@
 `/data/user/0/com.dsh.android/files/runtime/THIRD-PARTY-NOTICES.md`，App 的
 诊断页 `http://127.0.0.1:3097/` 也会把它原样打出来）。
 
-- App 版本：`1.2.0`（versionCode 10200）
+- App 版本：`1.2.1`（versionCode 10201）
 - 内嵌 DSH 运行时：`0.4.0-rc.1`
 - 本文件由构建脚本随载荷一起打包；改动请改仓库里的
   `payload/THIRD-PARTY-NOTICES.md`，不要只改 APK 里的那一份。
