@@ -49,6 +49,8 @@ Shizuku 只在**用户自己安装并授权**后才起作用；APK 里只带它�
 |---|---|---|---|
 | ~~`dsh-boot-animation`~~ | 0.4.2 | **BSD-3-Clause** | **自 1.0.19-beta16 起已移除**（纯装饰，用户要求）。不再分发 → 不再需要随附 BSD-3 全文；探针改为按渲染内容判断（`window.__DSH_BOOT__` 由外壳 HTML 注入，与该插件无关） |
 | `dsh-screen-operate` | 0.1.5 | **未声明 —— 许可待作者确认** | `package.json` 无 `license`，包内无 `LICENSE`/`COPYING`；不作为对外再分发的授权依据 |
+| `dsh-purge-community` | 1.9.4 | **MIT** | 原始作者小杨 / YuJunZhiXue；社区分支 kingcharleslzy-ai。原包随附 `LICENSE`、`NOTICE.md`、`CONTRIBUTORS.md`，并内嵌 `@linxin666/dsh-liangshen@0.4.35`（Apache-2.0，tarball 内保留 LICENSE/NOTICE）与 redteam 上游 MIT 文档。不得宣称官方/原作者背书；NOTICE 声明本分支免费、不提供付费转售。 |
+| `dsh-web-mobile` | 3.3.7 | **MIT**（作者 mexiaosh） | 手机端界面适配，MIT 全文见 `payload/THIRD-PARTY-NOTICES.md` 第 1.2 节 |
 
 ## 明确的排除项
 

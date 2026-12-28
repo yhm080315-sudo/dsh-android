@@ -551,26 +551,22 @@ patch(
     "P16d/P17 重建方法 + 修复前备份",
 )
 
-# ── P25: P3a/P16d 要用 rename/copyFile/writeFile，上游 import 里一个都没有 ────
-# 第 4 行的导入清单是上游自己算的：上游代码根本不用这三个符号，所以它们不在里面。
-# 但本项目后来加的两个函数要用：
-#     P3a   publishExclusive()      -> await rename(staged, target);
-#     P16d  rewriteSalvagedLog()    -> await writeFile(staged, ...) / await rename(staged, path);
-#     P16d  repair()                -> await copyFile(path, `${path}.corrupt-*.bak`)
-# 0.2.1-rc.2 的原文（干净树上核对过）是：
-#     import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, truncate } from "node:fs/promises";
+# ── P25: P3a/P16d 要用 rename/copyFile/writeFile ─────────────────────────────
+# 0.4.0 的第 4 行导入清单已经自带 rename（上游新代码用到），但**没有** copyFile / writeFile：
+#     import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, truncate } from "node:fs/promises";
+# 而 P16d 的 rewriteSalvagedLog() 要 writeFile、repair() 要 copyFile（P3a 的 rename 已在上游清单里）。
 # 注意：`handle.writeFile(...)` 是 FileHandle 的方法，不是这里的导入符号 —— 别被它骗了。
-# 后果不是"发布不够快"，而是**新建会话的第一条消息直接发不出去**：
-#     ReferenceError: rename is not defined
-# 这个错不是 LlmError，会被上层包成 TRANSPORT 并重试 5 次，真机上表现成
-# "新会话发不出消息"。所以它是独立条目：P3a/P16d 只改函数体，不会顺手把符号带进来。
+# 后果不是"发布不够快"，而是**新建会话/自动修复直接 ReferenceError**：
+#     ReferenceError: writeFile is not defined
+# 这个错不是 LlmError，会被上层包成 TRANSPORT 并重试 5 次，真机上表现成"新会话发不出消息"。
 # 这条在「必成清单」里：失配就等于产物不可用，必须让构建停下。
-# （note 必须是 replacement 里真实存在的子串，本脚本的幂等判断就是 `if note in text`。）
+# （note 必须是 replacement 里真实存在、且**上游原文里没有**的子串 —— 0.4.0 上游已含
+#   "realpath, rename"，旧 note 会把未打的树误判成「已打过」，实测踩过。）
 patch(
     "@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js",
-    """import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, truncate } from "node:fs/promises";""",
+    """import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, truncate } from "node:fs/promises";""",
     """import { copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, truncate, writeFile } from "node:fs/promises";""",
-    "realpath, rename",
+    "copyFile, link, lstat",
     "P25 fs/promises import 补 rename/copyFile/writeFile（P3a/P16d 要用，上游没有）",
 )
 
@@ -627,113 +623,116 @@ patch(
 # 所以整条补丁删除。见 HANDOVER §17。
 
 # ── P11: 文件工具的「新建」在本平台必然失败 ────────────────────────────────
-# link(2) 被 app 域拒绝（P3 记的就是这件事），但 writeFileAtomic 在「新建且不许覆盖」
-# 时用硬链接做发布，于是 Write 工具在任何路径上都创建不了新文件；覆盖已存在文件走
-# rename，所以坏的只有「新建」——症状很像权限问题，实际是选错了系统调用。
+# link(2) 被 app 域拒绝（P3 记的就是这件事），而「新建且不许覆盖」的发布仍用硬链接，
+# 于是 Write 工具在任何路径上都创建不了新文件；覆盖已存在文件走 rename，所以坏的只有
+# 「新建」——症状很像权限问题，实际是选错了系统调用。
+#
+# 0.4.0 落点搬家：publish() 从 dsh-fs-local 移到 dsh-util-file-operations（fileOperation
+# 按源码文本下发给执行宿主），dsh-exec-host/lib/daemon.js 里还嵌了一份同源副本。两处都
+# 要打，锚点一字不差。
 # 修法与 P3 同源：锁文件给独占，rename 给原子，两者都不放弃。
+P11_ANCHOR = """\t\t\tif (options.createIfAbsent === true) try {
+\t\t\t\tawait (hooks.linkFile ?? fs.link)(tempPath, path);
+\t\t\t} catch (error) {
+\t\t\t\tawait guardedCreateFailure(error, path, display);
+\t\t\t}"""
+P11_REPLACEMENT = """\t\t\tif (options.createIfAbsent === true) try {
+\t\t\t\tawait (hooks.linkFile ?? fs.link)(tempPath, path);
+\t\t\t} catch (error) {
+\t\t\t\tconst linkCode = codeOf(error);
+\t\t\t\tif (linkCode !== "EACCES" && linkCode !== "EPERM" && linkCode !== "ENOTSUP" && linkCode !== "EOPNOTSUPP" && linkCode !== "EXDEV") {
+\t\t\t\t\tawait guardedCreateFailure(error, path, display);
+\t\t\t\t}
+\t\t\t\t/*
+\t\t\t\t * P11 / Android: an app domain is denied link(2), so the no-replace publication above can
+\t\t\t\t * never succeed there. A lock file keeps the exclusivity and the rename keeps the
+\t\t\t\t * atomicity -- the same serialization dsh-session-persistence-jsonl uses for its logs.
+\t\t\t\t * copyFile would keep neither: it truncates the target and fills it over time.
+\t\t\t\t */
+\t\t\t\tconst lockPath = `${path}.dsh-create.lock`;
+\t\t\t\tconst STALE_LOCK_MS = 30000;
+\t\t\t\tconst inspectTarget = async () => (hooks.inspectPublicationTarget ?? ((target) => fs.lstat(target, { bigint: true })))(path);
+\t\t\t\tlet lock;
+\t\t\t\tlet published = false;
+\t\t\t\tfor (let attempt = 0; ; attempt += 1) {
+\t\t\t\t\ttry {
+\t\t\t\t\t\tlock = await fs.open(lockPath, "wx", 384);
+\t\t\t\t\t\tbreak;
+\t\t\t\t\t} catch (lockError) {
+\t\t\t\t\t\tif (codeOf(lockError) !== "EEXIST") throw lockError;
+\t\t\t\t\t\ttry {
+\t\t\t\t\t\t\tconst age = Date.now() - (await fs.stat(lockPath)).mtimeMs;
+\t\t\t\t\t\t\tif (age > STALE_LOCK_MS) {
+\t\t\t\t\t\t\t\tconsole.error(`[dsh-fs] breaking a stale create-lock (${Math.round(age / 1000)}s old): ${lockPath}`);
+\t\t\t\t\t\t\t\tawait fs.rm(lockPath, { force: true });
+\t\t\t\t\t\t\t\tcontinue;
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t} catch {
+\t\t\t\t\t\t\tcontinue;
+\t\t\t\t\t\t}
+\t\t\t\t\t\tif (attempt >= 20) {
+\t\t\t\t\t\t\tlet heldMs = 0;
+\t\t\t\t\t\t\ttry {
+\t\t\t\t\t\t\t\theldMs = Date.now() - (await fs.stat(lockPath)).mtimeMs;
+\t\t\t\t\t\t\t} catch {
+\t\t\t\t\t\t\t\theldMs = 0;
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t\tlet present;
+\t\t\t\t\t\t\ttry {
+\t\t\t\t\t\t\t\tpresent = await inspectTarget();
+\t\t\t\t\t\t\t} catch (inspectError) {
+\t\t\t\t\t\t\t\tif (!absent(inspectError)) throw inspectError;
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t\tif (present !== void 0) {
+\t\t\t\t\t\t\t\tawait guardedCreateFailure(lockError, path, display);
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t\tif (heldMs < 2000) {
+\t\t\t\t\t\t\t\tconst busy = new Error(`EBUSY: another writer holds ${lockPath} (${Math.round(heldMs)} ms)`);
+\t\t\t\t\t\t\t\tbusy.code = "EBUSY";
+\t\t\t\t\t\t\t\tthrow busy;
+\t\t\t\t\t\t\t}
+\t\t\t\t\t\t\tconsole.error(`[dsh-fs] create-lock abandoned for ${Math.round(heldMs / 1000)}s; taking it over: ${path}`);
+\t\t\t\t\t\t\tawait fs.rm(lockPath, { force: true });
+\t\t\t\t\t\t\tawait fs.rename(tempPath, path);
+\t\t\t\t\t\t\tpublished = true;
+\t\t\t\t\t\t\tbreak;
+\t\t\t\t\t\t}
+\t\t\t\t\t\tawait new Promise((resolve) => setTimeout(resolve, 25));
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t\tif (!published) {
+\t\t\t\t\ttry {
+\t\t\t\t\t\tlet existing;
+\t\t\t\t\t\ttry {
+\t\t\t\t\t\t\texisting = await inspectTarget();
+\t\t\t\t\t\t} catch (inspectError) {
+\t\t\t\t\t\t\tif (!absent(inspectError)) throw inspectError;
+\t\t\t\t\t\t}
+\t\t\t\t\t\tif (existing !== void 0) {
+\t\t\t\t\t\t\tconst conflict = new Error(`EEXIST: ${path} already exists`);
+\t\t\t\t\t\t\tconflict.code = "EEXIST";
+\t\t\t\t\t\t\tawait guardedCreateFailure(conflict, path, display);
+\t\t\t\t\t\t}
+\t\t\t\t\t\tawait fs.rename(tempPath, path);
+\t\t\t\t\t} finally {
+\t\t\t\t\t\tawait lock.close().catch(() => {});
+\t\t\t\t\t\tawait fs.rm(lockPath, { force: true }).catch(() => {});
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t}"""
 patch(
-    "@deepseek-ai/dsh-fs-local/lib/index.js",
-    """		if (options.createIfAbsent) try {
-			await linkFile(tempPath, absolutePath);
-		} catch (error) {
-			await throwGuardedCreateFailure(error, absolutePath, displayPath, inspectPublicationTarget);
-		}""",
-    """		/*
-		 * Android: an app domain is denied link(2), so the no-replace publication above can
-		 * never succeed there. A lock file keeps the exclusivity and the rename keeps the
-		 * atomicity -- the same serialization dsh-session-persistence-jsonl uses for its logs.
-		 * copyFile would keep neither: it truncates the target and fills it over time.
-		 */
-		if (options.createIfAbsent) try {
-			await linkFile(tempPath, absolutePath);
-		} catch (error) {
-			const code = error?.code;
-			if (code !== "EACCES" && code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP" && code !== "EXDEV") {
-				await throwGuardedCreateFailure(error, absolutePath, displayPath, inspectPublicationTarget);
-			}
-			const lockPath = `${absolutePath}.dsh-create.lock`;
-			const STALE_LOCK_MS = 30000;
-			let lock;
-			for (let attempt = 0; ; attempt += 1) {
-				try {
-					lock = await open(lockPath, "wx", 384);
-					break;
-				} catch (lockError) {
-					if (lockError?.code !== "EEXIST") {
-						throw lockError;
-					}
-					/*
-					 * A lock left behind by a killed process would otherwise make this filename
-					 * permanently uncreatable -- and the report would blame the target, which does
-					 * not exist. Break a lock old enough that no live writer can still hold it.
-					 */
-					try {
-						const age = Date.now() - (await stat(lockPath)).mtimeMs;
-						if (age > STALE_LOCK_MS) {
-							console.error(`[dsh-fs] breaking a stale create-lock (${Math.round(age / 1000)}s old): ${lockPath}`);
-							await rm(lockPath, { force: true });
-							continue;
-						}
-					} catch {
-						continue;
-					}
-					if (attempt >= 20) {
-						/*
-						 * The lock is held. Only bypass it when it is old enough that no live writer
-						 * can still be inside the (tiny) inspect-and-rename window -- otherwise two
-						 * writers would both rename and the later one would silently overwrite the
-						 * earlier, which is precisely what link(2) exclusivity prevented.
-						 */
-						let heldMs = 0;
-						try {
-							heldMs = Date.now() - (await stat(lockPath)).mtimeMs;
-						} catch {
-							heldMs = 0;
-						}
-						let present;
-						try {
-							present = await inspectPublicationTarget(absolutePath);
-						} catch (inspectError) {
-							if (!isENOENT(inspectError) && !isENOTDIR(inspectError)) throw inspectError;
-						}
-						if (present !== void 0) {
-							await throwGuardedCreateFailure(lockError, absolutePath, displayPath, inspectPublicationTarget);
-						}
-						if (heldMs < 2000) {
-							/* Fresh lock, absent target: someone is mid-publish. Say so clearly
-							 * instead of guessing, and don't touch their lock. */
-							const busy = new Error(`EBUSY: another writer holds ${lockPath} (${Math.round(heldMs)} ms)`);
-							busy.code = "EBUSY";
-							throw busy;
-						}
-						console.error(`[dsh-fs] create-lock abandoned for ${Math.round(heldMs / 1000)}s; taking it over: ${absolutePath}`);
-						await rm(lockPath, { force: true });
-						await rename(tempPath, absolutePath);
-						return;
-					}
-					await new Promise((resolve) => setTimeout(resolve, 25));
-				}
-			}
-			try {
-				let existing;
-				try {
-					existing = await inspectPublicationTarget(absolutePath);
-				} catch (inspectError) {
-					if (!isENOENT(inspectError) && !isENOTDIR(inspectError)) throw inspectError;
-				}
-				if (existing !== void 0) {
-					const conflict = new Error(`EEXIST: ${absolutePath} already exists`);
-					conflict.code = "EEXIST";
-					await throwGuardedCreateFailure(conflict, absolutePath, displayPath, inspectPublicationTarget);
-				}
-				await rename(tempPath, absolutePath);
-			} finally {
-				await lock.close().catch(() => {});
-				await rm(lockPath, { force: true }).catch(() => {});
-			}
-		}""",
+    "@deepseek-ai/dsh-util-file-operations/lib/index.js",
+    P11_ANCHOR,
+    P11_REPLACEMENT,
     "dsh-create.lock",
-    "P11 新建文件改用锁 + rename 发布",
+    "P11 新建文件改用锁 + rename 发布（util-file-operations）",
+)
+patch(
+    "@deepseek-ai/dsh-exec-host/lib/daemon.js",
+    P11_ANCHOR,
+    P11_REPLACEMENT,
+    "dsh-create.lock",
+    "P11 新建文件改用锁 + rename 发布（exec-host daemon）",
 )
 
 # ── P19（作废）：开机动画客户端在「页面重载瞬间」没有可重试的失败处理 ────────
@@ -760,22 +759,25 @@ patch(
 # 只能报「锚点不匹配」）。现在这一行由 P25 独占，一次补齐三个符号。
 patch(
     "@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js",
-    """* immediate success: it is single-process, so the in-process write claim
-* already excludes every writer.
+    """* lock only when it first writes.
+* @see [Cross-process Session write lease](../../../../.agents/notes/implemented/feature/2026-08-31-cross-process-session-write-lease.md)
 * @module @deepseek-ai/dsh-session-persistence-jsonl/lease""",
-    """* immediate success: it is single-process, so the in-process write claim
-* already excludes every writer.
+    """* lock only when it first writes.
+*
 * Where no kernel arbiter exists the lease becomes a directory beside the log
 * (`session.lock.d`) and `mkdir` is the arbiter: creation either wins or fails
 * `EEXIST`, atomically across processes, and the holder records its pid inside
-* it. A recorded pid that still exists keeps the lease — deliberately with no
-* age threshold, for the throttling reason above — while a pid that is
-* provably gone is broken out of, so a crashed holder blocks only until the
-* next acquire. Android takes this path because its native flock entry is a
+* it. The record carries the holder's pid and its `/proc/<pid>/stat` start time, so
+* "still exists" means "still that process": a pid the kernel recycled is broken out
+* of at once, where `EPERM` for a stranger's pid used to read as alive and lock the
+* session for good. A holder that cannot be identified at all is taken over only
+* past a long threshold, because a throttled writer that is still alive must never
+* lose exclusion. Android takes this path because its native flock entry is a
 * deliberate no-op, which let two processes "acquire" one session at once.
+* @see [Cross-process Session write lease](../../../../.agents/notes/implemented/feature/2026-08-31-cross-process-session-write-lease.md)
 * @module @deepseek-ai/dsh-session-persistence-jsonl/lease""",
     "Where no kernel arbiter exists the lease becomes a directory",
-    "P20b 租约模块注释补充目录式租约",
+    "P20b 租约模块注释补充目录式租约（含 pid+starttime 身份；并入原 P28g 的注释同步）",
 )
 patch(
     "@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js",
@@ -1012,65 +1014,66 @@ function encodingLadder(prepared, hasAlpha) {
 )
 patch(
     "@deepseek-ai/dsh-attachment-local/lib/index.js",
-    r'''async function encodeFirstWithinLimit(attempts, maxBytes) {
-	const [first, ...remaining] = attempts;
-	if (first === void 0) throw new Error("image encoding requires at least one candidate");
-	let smallest = await first();
-	if (smallest.data.byteLength <= maxBytes) return smallest;
-	for (const attempt of remaining) {
-		const candidate = await attempt();
-		if (candidate.data.byteLength <= maxBytes) return candidate;
-		if (candidate.data.byteLength < smallest.data.byteLength) smallest = candidate;
-	}
-	return { smallest };
-}
-''',
-    r'''async function encodeFirstWithinLimit(attempts, maxBytes) {
-	if (attempts.length === 0) throw new Error("image encoding requires at least one candidate");
-	let smallest;
-	let firstError;
-	for (const attempt of attempts) {
-		let candidate;
-		try {
-			candidate = await attempt();
-		} catch (error) {
-			/* Android: an unavailable codec skips its rungs instead of failing the whole ladder. */
-			firstError ??= error;
-			continue;
-		}
-		if (candidate.data.byteLength <= maxBytes) return candidate;
-		if (smallest === void 0 || candidate.data.byteLength < smallest.data.byteLength) smallest = candidate;
-	}
-	if (smallest !== void 0) return { smallest };
-	throw firstError ?? new Error("image encoding produced no candidate");
-}
-''',
+    """async function encodeFirstWithinLimit(attempts, imageTargetBytes) {
+\tconst [first, ...remaining] = attempts;
+\tif (first === void 0) throw new Error("image encoding requires at least one candidate");
+\tlet smallest = await first();
+\tif (smallest.data.byteLength <= imageTargetBytes) return smallest;
+\tfor (const attempt of remaining) {
+\t\tconst candidate = await attempt();
+\t\tif (candidate.data.byteLength <= imageTargetBytes) return candidate;
+\t\tif (candidate.data.byteLength < smallest.data.byteLength) smallest = candidate;
+\t}
+\treturn { smallest };
+}""",
+    """async function encodeFirstWithinLimit(attempts, imageTargetBytes) {
+\tif (attempts.length === 0) throw new Error("image encoding requires at least one candidate");
+\tlet smallest;
+\tlet firstError;
+\tfor (const attempt of attempts) {
+\t\tlet candidate;
+\t\ttry {
+\t\t\tcandidate = await attempt();
+\t\t} catch (error) {
+\t\t\t/* Android: an unavailable codec skips its rungs instead of failing the whole ladder. */
+\t\t\tfirstError ??= error;
+\t\t\tcontinue;
+\t\t}
+\t\tif (candidate.data.byteLength <= imageTargetBytes) return candidate;
+\t\tif (smallest === void 0 || candidate.data.byteLength < smallest.data.byteLength) smallest = candidate;
+\t}
+\tif (smallest !== void 0) return { smallest };
+\tthrow firstError ?? new Error("image encoding produced no candidate");
+}""",
     "an unavailable codec skips its rungs",
     "P22b 编码候选失败可跳过",
 )
 patch(
     "@deepseek-ai/dsh-attachment-local/lib/index.js",
-    r'''	const encodedVersion = await encodeFirstWithinLimit(encodingLadder(pipeline(attachment, target), hasAlpha), target.maxBytes);
-	return isExhaustedEncoding(encodedVersion) ? encodedVersion.smallest : encodedVersion;
-''',
-    r'''	try {
-		const encodedVersion = await encodeFirstWithinLimit(encodingLadder(pipeline(attachment, target), hasAlpha), target.maxBytes);
-		return isExhaustedEncoding(encodedVersion) ? encodedVersion.smallest : encodedVersion;
-	} catch (error) {
-		/*
-		 * Android: with no working encoder the stored bytes are still a valid image
-		 * for the provider. 0.2.0 sent exactly those; doing the same keeps the model
-		 * request alive instead of failing the turn as TRANSPORT.
-		 */
-		console.error("[attachment] no usable image encoder, sending the stored image: " + (error && error.message ? error.message : String(error)));
-		return {
-			data: attachment.data,
-			mediaType: attachment.ref.mediaType,
-			width: attachment.ref.width,
-			height: attachment.ref.height
-		};
-	}
-''',
+    """\t\tconst encoded = await encodeFirstWithinLimit(encodingLadder(pipeline(attachment, dimensions), hasAlpha), target.imageTargetBytes);
+\t\tsignal?.throwIfAborted();
+\t\tconst candidate = isExhaustedEncoding(encoded) ? encoded.smallest : encoded;
+\t\tif (candidate.data.byteLength <= target.maxImageBytes) return candidate;""",
+    """\t\tlet encoded;
+\t\ttry {
+\t\t\tencoded = await encodeFirstWithinLimit(encodingLadder(pipeline(attachment, dimensions), hasAlpha), target.imageTargetBytes);
+\t\t} catch (error) {
+\t\t\t/*
+\t\t\t * Android: with no working encoder the stored bytes are still a valid image
+\t\t\t * for the provider. 0.2.0 sent exactly those; doing the same keeps the model
+\t\t\t * request alive instead of failing the turn as TRANSPORT.
+\t\t\t */
+\t\t\tconsole.error("[attachment] no usable image encoder, sending the stored image: " + (error && error.message ? error.message : String(error)));
+\t\t\treturn {
+\t\t\t\tdata: attachment.data,
+\t\t\t\tmediaType: attachment.ref.mediaType,
+\t\t\t\twidth: attachment.ref.width,
+\t\t\t\theight: attachment.ref.height
+\t\t\t};
+\t\t}
+\t\tsignal?.throwIfAborted();
+\t\tconst candidate = isExhaustedEncoding(encoded) ? encoded.smallest : encoded;
+\t\tif (candidate.data.byteLength <= target.maxImageBytes) return candidate;""",
     "no usable image encoder, sending the stored image",
     "P22c 请求期缩图回落到已存字节",
 )
@@ -1366,37 +1369,47 @@ install_require_builtin_shim()
 # （fetch 失败是 TypeError: fetch failed，没有 name/code 这对组合）。
 patch(
     "@deepseek-ai/dsh-llm-deepseek/lib/index.js",
-    """\t\t\t\tif (error instanceof LlmError) throw error;
-\t\t\t\tthrow new LlmError("DeepSeek Messages transport failed", "TRANSPORT", { cause: error });""",
-    """\t\t\t\tif (error instanceof LlmError) throw error;
-\t\t\t\t/*
-\t\t\t\t * Android: a second physical copy of @deepseek-ai/dsh-llm (runtime vs
+    """if (!(error instanceof LlmError)) throw new LlmError("DeepSeek Messages transport failed", "TRANSPORT", facts);""",
+    """/* P23: a second physical copy of @deepseek-ai/dsh-llm (runtime vs
 \t\t\t\t * $DSH_HOME/node_modules) makes `instanceof` fail across realms, which
 \t\t\t\t * relabels every real LlmError -- AUTH, MISSING_CREDENTIAL,
 \t\t\t\t * ACCOUNT_SIGN_IN_REQUIRED -- as TRANSPORT and retries it five times.
 \t\t\t\t * Recognize the brand the class sets on itself; a genuine fetch failure
-\t\t\t\t * carries neither that name nor a stable code.
-\t\t\t\t */
-\t\t\t\tif (typeof error === "object" && error !== null && error.name === "LlmError" && typeof error.code === "string" && error.code.length > 0) throw error;
-\t\t\t\tthrow new LlmError("DeepSeek Messages transport failed", "TRANSPORT", { cause: error });""",
+\t\t\t\t * carries neither that name nor a stable code. 0.4.0's catch merges
+\t\t\t\t * `error.failure` below, so require that own field as well. */
+\t\t\t\tconst brandedLlmError = typeof error === "object" && error !== null && error.name === "LlmError" && typeof error.code === "string" && error.code.length > 0 && typeof error.failure === "object" && error.failure !== null;
+\t\t\t\tif (!(error instanceof LlmError) && !brandedLlmError) throw new LlmError("DeepSeek Messages transport failed", "TRANSPORT", facts);""",
     "Recognize the brand the class sets on itself",
     "P23 跨副本 LlmError 不再被改写成 TRANSPORT",
 )
 
 # ── P24: API Key 只认 credentials 服务，服务缺位就整条路由不可用 ────────────
-# 0.2.1 的 llm-deepseek-api-key 取凭据只有两条路：ctx.get("credentials") 或
-# 进程环境（且 credentials 存在时环境变量根本不被看）。0.2.1 又把托管文档
-# $DSH_HOME/.credentials.yaml 提到环境之上。于是只要 credentials 服务没挂上
-# （headless profile 默认就 disabled）、或 resolve() 抛错，路由直接
-# MISSING_CREDENTIAL —— 尽管钥匙就在磁盘上、同一个账号也能用。
-# 这里在两条路都没结果时，直接读托管文档的 refs:（只读，不进环境）。
+# 0.2.1 的凭据解析在 dsh-llm-deepseek / dsh-llm-deepseek-api-key 里；0.4.0 把它收口到
+# @deepseek-ai/dsh-credentials 的 resolveCredentialRef(ctx, ref)（dsh-deepseek-auth 的
+# api-key 授权链读它），逻辑仍是「有 credentials 服务就只问它，否则看启动环境」。
+# 只要 credentials 服务没挂上（headless profile 默认 disabled）、或 resolve() 抛错，
+# 路由直接 MISSING_CREDENTIAL —— 尽管钥匙就在 $DSH_HOME/.credentials.yaml 里。
+# 这里把两条路都没结果时的兜底读托管文档 refs:（只读，不进环境）补回 0.4.0 的落点。
 patch(
-    "@deepseek-ai/dsh-llm-deepseek/lib/index.js",
-    """import { createHash } from "node:crypto";
+    "@deepseek-ai/dsh-credentials/lib/index.js",
+    """import { Service } from "@deepseek-ai/cordis";
 """,
-    """import { createHash } from "node:crypto";
+    """import { Service } from "@deepseek-ai/cordis";
 import { readFileSync } from "node:fs";
-/*
+""",
+    "import { readFileSync } from \"node:fs\";",
+    "P24 托管凭据文档直读（import）",
+)
+
+patch(
+    "@deepseek-ai/dsh-credentials/lib/index.js",
+    """async function resolveCredentialRef(ctx, ref) {
+\tconst credentials = ctx.get("credentials");
+\tif (credentials !== void 0) return (await credentials.resolve(ref))?.value;
+\tconst ambient = launchEnvironmentOf(ctx).get(ref)?.value;
+\treturn ambient === void 0 || ambient.length === 0 ? void 0 : ambient;
+}""",
+    r'''/*
  * Android: last-resort credential read straight from the managed document.
  * The credentials service is composition-dependent (the headless profile ships
  * it disabled) and the harness home is fixed by the launcher, so the file --
@@ -1409,15 +1422,15 @@ function managedCredential(ref) {
 		const text = readFileSync(`${home}/.credentials.yaml`, "utf8");
 		const wanted = String(ref);
 		let inRefs = false;
-		for (const raw of text.split("\\n")) {
+		for (const raw of text.split("\n")) {
 			const trimmed = raw.trim();
 			if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
-			if (raw.charAt(0) !== " " && raw.charAt(0) !== "\\t") {
+			if (raw.charAt(0) !== " " && raw.charAt(0) !== "\t") {
 				inRefs = trimmed === "refs:";
 				continue;
 			}
 			if (!inRefs) continue;
-			const hit = raw.match(/^\\s+([A-Za-z0-9_]+)\\s*:\\s*(.+?)\\s*$/u);
+			const hit = raw.match(/^\s+([A-Za-z0-9_]+)\s*:\s*(.+?)\s*$/u);
 			if (hit === null || hit[1] !== wanted) continue;
 			const value = hit[2].replace(/^["']|["']$/gu, "");
 			if (value.length > 0) return value;
@@ -1427,21 +1440,8 @@ function managedCredential(ref) {
 		return void 0;
 	}
 }
-""",
-    "function managedCredential(ref) {",
-    "P24 托管凭据文档直读（import）",
-)
-
-patch(
-    "@deepseek-ai/dsh-llm-deepseek/lib/index.js",
-    """	const credentials = ctx.get("credentials");
-	if (credentials !== void 0) {
-		const hit = await credentials.resolve(ref);
-		return hit === void 0 ? void 0 : assertUsableApiKey(hit.value, "llm-deepseek", ref);
-	}
-	const ambient = launchEnvironmentOf(ctx).get(ref);
-	return ambient === void 0 || ambient.value.length === 0 ? void 0 : assertUsableApiKey(ambient.value, "llm-deepseek", ref);""",
-    """	const credentials = ctx.get("credentials");
+async function resolveCredentialRef(ctx, ref) {
+	const credentials = ctx.get("credentials");
 	if (credentials !== void 0) {
 		/* P24: a credentials service that fails must not mask a key the managed document
 		 * still holds -- the file is the one source that is always present. */
@@ -1449,15 +1449,15 @@ patch(
 		try {
 			hit = await credentials.resolve(ref);
 		} catch (error) {
-			console.warn("[llm-deepseek] credentials service failed for " + String(ref) + ": " + (error && error.message ? error.message : String(error)));
+			console.warn("[credentials] credentials service failed for " + String(ref) + ": " + (error && error.message ? error.message : String(error)));
 		}
-		if (hit !== void 0) return assertUsableApiKey(hit.value, "llm-deepseek", ref);
+		if (hit !== void 0) return hit.value;
 	}
-	const ambient = launchEnvironmentOf(ctx).get(ref);
-	if (ambient !== void 0 && ambient.value.length > 0) return assertUsableApiKey(ambient.value, "llm-deepseek", ref);
+	const ambient = launchEnvironmentOf(ctx).get(ref)?.value;
+	if (ambient !== void 0 && ambient.length > 0) return ambient;
 	const managed = managedCredential(ref);
-	if (managed !== void 0) return assertUsableApiKey(managed, "llm-deepseek", ref);
-	return void 0;""",
+	return managed;
+}''',
     "const managed = managedCredential(ref);",
     "P24 托管凭据文档直读（回退链）",
 )
@@ -2042,23 +2042,6 @@ patch(
     "const start = await readProcessStartTime(process.pid);",
     "P28f 建租约时写入身份 token",
 )
-patch(
-    "@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js",
-    """* it. A recorded pid that still exists keeps the lease — deliberately with no
-* age threshold, for the throttling reason above — while a pid that is
-* provably gone is broken out of, so a crashed holder blocks only until the
-* next acquire. Android takes this path because its native flock entry is a
-""",
-    """* it. The record carries the holder's pid and its `/proc/<pid>/stat` start time, so
-* "still exists" means "still that process": a pid the kernel recycled is broken out
-* of at once, where `EPERM` for a stranger's pid used to read as alive and lock the
-* session for good. A holder that cannot be identified at all is taken over only
-* past a long threshold, because a throttled writer that is still alive must never
-* lose exclusion. Android takes this path because its native flock entry is a
-""",
-    '"still exists" means "still that process"',
-    "P28g 租约模块注释同步 pid+starttime 身份",
-)
 
 # ── P29: 交付物卡片的「桌面动作」在 Android 上恒报「无法读取主机桌面信息」────
 # 现场（Issue #4 顺带 B）：卡片上出现「无法读取主机桌面信息 · 重试」（locale key
@@ -2189,8 +2172,8 @@ patch(
 # 服务端不改：它接受的就是这四个值，我们只会送检测出来的这四个之一。
 patch(
     "@deepseek-ai/dsh-client-ui-conversation/lib/client.js",
-    """function isImageMediaType(value){return value===`image/png`||value===`image/jpeg`||value===`image/webp`||value===`image/gif`}""",
-    """function isImageMediaType(value){return value===`image/png`||value===`image/jpeg`||value===`image/webp`||value===`image/gif`}
+    """const IMAGE_MEDIA_TYPES=[`image/png`,`image/jpeg`,`image/webp`,`image/gif`];function isImageMediaType(value){return IMAGE_MEDIA_TYPES.includes(value)}""",
+    """const IMAGE_MEDIA_TYPES=[`image/png`,`image/jpeg`,`image/webp`,`image/gif`];function isImageMediaType(value){return IMAGE_MEDIA_TYPES.includes(value)}
 /* P31a: Android's picker hands the browser an empty `type` -- or application/octet-stream
  * -- for perfectly valid images, so a draft that trusted the declared MIME alone refused a
  * plain screenshot as an unsupported type. Twelve bytes are enough to let the signature
@@ -2433,13 +2416,13 @@ case`INVALID_IMAGE`:return t(`image.decodeFailed`);case`IMAGE_TYPE_MISMATCH`:ret
 # 不在客户端新造探测（不看 UA、不看平台名）—— fileManager 是唯一判据。
 patch(
     "@deepseek-ai/dsh-client-ui-deliverables/lib/client.js",
-    """actions:renderSlot(`deliverables.file.actions`,{actionUrl:presentedFileUrl(sessionId,file.seq,file.index),available:host!==null&&host!==`error`&&host.available,pending:""",
+    """actions:renderSlot(`deliverables.file.actions`,{actionUrl:presentedFileUrl(sessionId,file.seq,file.index),available:hostId===void 0&&host!==null&&host!==`error`&&host.available,pending:""",
     """/* P34a: android hides reveal -- host.fileManager is the judgement P29 already established
  * ("android" is a real answer, not a malformed one). There is no file manager to reveal
  * into on Android and the App exposes no reveal intent, so the slot is told to drop that
  * one action instead of drawing a folder button whose every click ends in revealError.
  * Nothing else on the card changes. */
-actions:renderSlot(`deliverables.file.actions`,{actionUrl:presentedFileUrl(sessionId,file.seq,file.index),available:host!==null&&host!==`error`&&host.available,reveal:host===null||host===`error`?true:host.fileManager!==`android`,pending:""",
+actions:renderSlot(`deliverables.file.actions`,{actionUrl:presentedFileUrl(sessionId,file.seq,file.index),available:hostId===void 0&&host!==null&&host!==`error`&&host.available,reveal:host===null||host===`error`?true:host.fileManager!==`android`,pending:""",
     "reveal:host===null||host===`error`?true:host.fileManager!==`android`,pending:",
     "P34a 交付卡片把 fileManager 判据传给动作插槽（android 时 reveal:false）",
 )
@@ -2556,8 +2539,8 @@ patch(
 
 patch(
     "@deepseek-ai/dsh-client-ui-open-in-app/lib/client.js",
-    """this.desktop.set(available)}};""",
-    """this.desktop.set(available);
+    """async run(){let result;try{result=await this.remote.desktopFiles.canOpen()}catch(_hostUnreachable){}this.desktop.set(result?.ok===true&&result.value)}};""",
+    """async run(){let result;try{result=await this.remote.desktopFiles.canOpen()}catch(_hostUnreachable){}this.desktop.set(result?.ok===true&&result.value);
 				/* P35b: read the destination in the same page-lifetime pass. A missing route
 				 * (deliverables not deployed) leaves it null, and null keeps the old behaviour. */
 				let manager=null;
@@ -2579,8 +2562,8 @@ const pathInjected=()=>({hooks:{openInAppDesktop:paths.desktop,openInAppFileMana
 
 patch(
     "@deepseek-ai/dsh-client-ui-open-in-app/lib/client.js",
-    """function FileOpenTarget(props){const desktop=props.useOpenInAppDesktop(value=>value);""",
-    """function FileOpenTarget(props){const desktop=props.useOpenInAppDesktop(value=>value);const fileManager=props.useOpenInAppFileManager(value=>value);""",
+    """function FileOpenTarget(props){const isLocal=props.hostId===void 0;const desktop=props.useOpenInAppDesktop(value=>value);""",
+    """function FileOpenTarget(props){const isLocal=props.hostId===void 0;const fileManager=props.useOpenInAppFileManager(value=>value);const desktop=props.useOpenInAppDesktop(value=>value);""",
     "const fileManager=props.useOpenInAppFileManager(value=>value);",
     "P35b FileOpenTarget 读宿主的 fileManager",
 )
@@ -2597,8 +2580,8 @@ patch(
 
 patch(
     "@deepseek-ai/dsh-client-ui-open-in-app/lib/client.js",
-    """async openPath(path,action,application){const request=action===`reveal`?{path,action}:{path,...application===void 0?{}:{application}};let ok=false;try{ok=(await this.remote.session.openWorkspacePath(request)).ok}catch{}if(ok)return{kind:action===`reveal`?`revealed`:`opened`};return{kind:`failed`,failure:action===`open`?`openError`:`revealError`}}""",
-    """async openPath(path,action,application){const request=action===`reveal`?{path,action}:{path,...application===void 0?{}:{application}};let ok=false;try{ok=(await this.remote.session.openWorkspacePath(request)).ok}catch{}
+    """async openPath(path,action,application){const request=action===`reveal`?{path,action}:{path,...application===void 0?{}:{application}};let ok=false;try{ok=(await this.remote.desktopFiles.open(request)).ok}catch(_hostUnreachable){}if(ok)return{kind:action===`reveal`?`revealed`:`opened`};return{kind:`failed`,failure:action===`open`?`openError`:`revealError`}}""",
+    """async openPath(path,action,application){const request=action===`reveal`?{path,action}:{path,...application===void 0?{}:{application}};let ok=false;try{ok=(await this.remote.desktopFiles.open(request)).ok}catch(_hostUnreachable){}
 				if(ok)return{kind:action===`reveal`?`revealed`:`opened`};
 				/* P35c: the preview header has no present.open coordinates, so this call is its only
 				 * route to the opener. On Android that opener IS the share handoff (dsh-open ->
@@ -2693,49 +2676,49 @@ patch(
 )
 patch(
     "@deepseek-ai/dsh-client-ui-deliverables/lib/index.js",
-    """	const application = new URL(request.url).searchParams.get("application");
-	await ctx.sessionController.openWorkspacePath({
-		path,
-		...action === "reveal" ? { action } : application === null ? {} : { application }
-	}, request.signal);
-	return new Response(null, {
-		status: 204,
-		headers: { "cache-control": "no-store" }
-	});
-""",
-    """	const application = new URL(request.url).searchParams.get("application");
-	/* P35c: on Android the opener is usr/bin/dsh-open -> the App's device bridge -> the
-	 * system share sheet. A failure there is not "the Host desktop failed", and it used to
-	 * surface as one opaque 500 (the browser could only say "open failed, try again").
-	 * Answer 502 with the step that failed so the card can name it, and log the detail.
-	 * Desktop behaviour is untouched: every other platform rethrows, and the 500/409/404
-	 * handlings downstream are byte-identical. */
-	try {
-		await ctx.sessionController.openWorkspacePath({
-			path,
-			...action === "reveal" ? { action } : application === null ? {} : { application }
-		}, request.signal);
-	} catch (error) {
-		request.signal.throwIfAborted();
-		if (ctx.sessionController.workspaceDesktop().fileManager !== "android") throw error;
-		const cause = error !== null && typeof error === "object" && "cause" in error ? error.cause : void 0;
-		const stage = cause !== null && typeof cause === "object" && "androidStage" in cause && typeof cause.androidStage === "string" ? cause.androidStage : "unknown";
-		const detail = cause instanceof Error ? cause.message : error instanceof Error ? error.message : String(error);
-		console.warn("open-in-app: android " + action + " handoff failed (" + stage + "): " + detail);
-		return Response.json({
-			step: "android-open",
-			stage,
-			detail
-		}, {
-			status: 502,
-			headers: { "cache-control": "no-store" }
-		});
-	}
-	return new Response(null, {
-		status: 204,
-		headers: { "cache-control": "no-store" }
-	});
-""",
+    """\tconst application = new URL(request.url).searchParams.get("application");
+\tawait ctx.desktopFiles.open({
+\t\tpath,
+\t\t...action === "reveal" ? { action } : application === null ? {} : { application }
+\t}, request.signal);
+\treturn new Response(null, {
+\t\tstatus: 204,
+\t\theaders: { "cache-control": "no-store" }
+\t});""",
+    """\tconst application = new URL(request.url).searchParams.get("application");
+\t/* P35c: on Android the opener is usr/bin/dsh-open -> the App's device bridge -> the
+\t * system share sheet. A failure there is not "the Host desktop failed", and it used to
+\t * surface as one opaque 500 (the browser could only say "open failed, try again").
+\t * Answer 502 with the step that failed so the card can name it, and log the detail.
+\t * Desktop behaviour is untouched: every other platform rethrows, and the 500/409/404
+\t * handlings downstream are byte-identical.
+\t * 0.4.0: the opener service is ctx.desktopFiles (was sessionController.openWorkspacePath);
+\t * its hostDesktop() reports the same fileManager field P29/P34 read. */
+\ttry {
+\t\tawait ctx.desktopFiles.open({
+\t\t\tpath,
+\t\t\t...action === "reveal" ? { action } : application === null ? {} : { application }
+\t\t}, request.signal);
+\t} catch (error) {
+\t\trequest.signal.throwIfAborted();
+\t\tif (ctx.desktopFiles.hostDesktop().fileManager !== "android") throw error;
+\t\tconst cause = error !== null && typeof error === "object" && "cause" in error ? error.cause : void 0;
+\t\tconst stage = cause !== null && typeof cause === "object" && "androidStage" in cause && typeof cause.androidStage === "string" ? cause.androidStage : "unknown";
+\t\tconst detail = cause instanceof Error ? cause.message : error instanceof Error ? error.message : String(error);
+\t\tconsole.warn("open-in-app: android " + action + " handoff failed (" + stage + "): " + detail);
+\t\treturn Response.json({
+\t\t\tstep: "android-open",
+\t\t\tstage,
+\t\t\tdetail
+\t\t}, {
+\t\t\tstatus: 502,
+\t\t\theaders: { "cache-control": "no-store" }
+\t\t});
+\t}
+\treturn new Response(null, {
+\t\tstatus: 204,
+\t\theaders: { "cache-control": "no-store" }
+\t});""",
     'P35c: on Android the opener is usr/bin/dsh-open',
     "P35c 宿主侧：Android 打开失败回 502 + 失败步骤（桌面端仍走原路）",
 )
@@ -2854,7 +2837,7 @@ async function resolveAndroidOpenPath(ctx, request, action, stat) {
 		return await stat();
 	} catch (statError) {
 		request.signal.throwIfAborted();
-		if (failureStatus(statError) !== 404 || ctx.sessionController.workspaceDesktop().fileManager !== "android") throw statError;
+		if (failureStatus(statError) !== 404 || ctx.desktopFiles.hostDesktop().fileManager !== "android") throw statError;
 		const detail = statError instanceof Error ? statError.message : String(statError);
 		console.warn("open-in-app: android " + action + " handoff failed (missing): " + detail);
 		return Response.json({
@@ -2876,41 +2859,24 @@ async function resolveAndroidOpenPath(ctx, request, action, stat) {
 
 patch(
     "@deepseek-ai/dsh-client-ui-deliverables/lib/index.js",
-    """		request.signal.throwIfAborted();
-		const { absolutePath: path } = await ctx.workspaceFiles.stat({
-			sessionId: id,
-			workspaceRoot: session.cwd ?? ctx.sandboxPolicy.workspaceRoot
-		}, file.path, request.signal);
-		return await openVerified(ctx, request, path, action);
-""",
-    """		/* P36: the presented card -- name the missing stage before the open runs. */
-		const resolved = await resolveAndroidOpenPath(ctx, request, action, () => ctx.workspaceFiles.stat({
-			sessionId: id,
-			workspaceRoot: session.cwd ?? ctx.sandboxPolicy.workspaceRoot
-		}, file.path, request.signal));
-		if (resolved instanceof Response) return resolved;
-		return await openVerified(ctx, request, resolved.absolutePath, action);
-""",
+    """\t\tconst { absolutePath: path } = await ctx.workspaceFiles.stat(scope, { path: resolve(local.rootDir, file.path) }, request.signal);
+\t\treturn await openVerified(ctx, request, path, action);""",
+    """\t\t/* P36: the presented card -- name the missing stage before the open runs. */
+\t\tconst resolved = await resolveAndroidOpenPath(ctx, request, action, () => ctx.workspaceFiles.stat(scope, { path: resolve(local.rootDir, file.path) }, request.signal));
+\t\tif (resolved instanceof Response) return resolved;
+\t\treturn await openVerified(ctx, request, resolved.absolutePath, action);""",
     "P36: the presented card -- name the missing stage before the open runs.",
     "P36 交付卡片：文件被删时走 missing（presented）",
 )
 
 patch(
     "@deepseek-ai/dsh-client-ui-deliverables/lib/index.js",
-    """		const { absolutePath: path } = await ctx.workspaceFiles.stat({
-			sessionId: id,
-			workspaceRoot
-		}, file.path, request.signal);
-		return await openVerified(ctx, request, path, action);
-""",
-    """		/* P36: the changes card -- the same missing stage, same coordinates shape. */
-		const resolved = await resolveAndroidOpenPath(ctx, request, action, () => ctx.workspaceFiles.stat({
-			sessionId: id,
-			workspaceRoot
-		}, file.path, request.signal));
-		if (resolved instanceof Response) return resolved;
-		return await openVerified(ctx, request, resolved.absolutePath, action);
-""",
+    """\t\tconst { absolutePath: path } = await ctx.workspaceFiles.stat(scope, { path: resolvedPath }, request.signal);
+\t\treturn await openVerified(ctx, request, path, action);""",
+    """\t\t/* P36: the changes card -- the same missing stage, same coordinates shape. */
+\t\tconst resolved = await resolveAndroidOpenPath(ctx, request, action, () => ctx.workspaceFiles.stat(scope, { path: resolvedPath }, request.signal));
+\t\tif (resolved instanceof Response) return resolved;
+\t\treturn await openVerified(ctx, request, resolved.absolutePath, action);""",
     "P36: the changes card -- the same missing stage, same coordinates shape.",
     "P36 变更卡片：同一处理（changes）",
 )
@@ -3181,7 +3147,7 @@ async function prepareImages(history, connection, modelId, attachments, access, 
 
 patch(
     "@deepseek-ai/dsh-llm-deepseek/lib/index.js",
-    """\tfor (const message of messages) for (const ref of imageRefs(message.content)) if (!versions.has(ref.attachmentId)) versions.set(ref.attachmentId, await attachments.readImageRequest(ref, resolveRequestImageTarget(model, ref), signal));
+    """\tfor (const ref of refs) versions.set(ref.attachmentId, await attachments.readImageRequest(ref, resolveRequestImageTarget(model, ref), signal));
 \tassertImagesFit(messages, versions, connection, "raw");
 \treturn {
 \t\tmessages,
@@ -3189,7 +3155,7 @@ patch(
 \t};
 }""",
     """\tconst unavailable = /* @__PURE__ */ new Set();
-\tfor (const message of messages) for (const ref of imageRefs(message.content)) {
+\tfor (const ref of refs) {
 \t\tif (versions.has(ref.attachmentId) || unavailable.has(ref.attachmentId)) continue;
 \t\ttry {
 \t\t\tversions.set(ref.attachmentId, await attachments.readImageRequest(ref, resolveRequestImageTarget(model, ref), signal));
@@ -3584,6 +3550,16 @@ for line in skipped:
 print()
 print(f"完成：{len(applied)} 项已应用，{len(skipped)} 项跳过。")
 
+# P32 targets sharp/jpeg.js, which only exists in the P5 pure-JS sharp payload
+# (sharp 0.35.5-purejs, copied over the upstream package at payload assembly).
+# A clean upstream tree ships native sharp with no jpeg.js; treat P32 as a
+# conditional requirement enforced whenever that file is present (the old pure-JS
+# sharp already carries P32, so there the three entries read as "done").
+SHARP_JPEG = os.path.join(root, "sharp/jpeg.js")
+if not os.path.isfile(SHARP_JPEG):
+    for _label in [k for k in MUST_APPLY if k.startswith("P32")]:
+        MUST_APPLY.pop(_label, None)
+
 failed = []
 for must_label, consequence in MUST_APPLY.items():
     kind = skip_kind.get(must_label)
@@ -3593,6 +3569,8 @@ for must_label, consequence in MUST_APPLY.items():
 
 for state_check in MUST_STATE:
     rel, needle, requirement = state_check[0], state_check[1], state_check[2]
+    if rel == "sharp/jpeg.js" and not os.path.isfile(SHARP_JPEG):
+        continue
     # 第 4 项可选：这条要求的后果（写进失败报告，省得读的人自己猜）。
     consequence = state_check[3] if len(state_check) > 3 else "落盘文本里没有这行 import"
     path = os.path.join(root, rel)
@@ -3619,6 +3597,8 @@ if failed:
     print()
     print(f"构建中止：{len(failed)} 条必成条目没有落地（见上）。")
     sys.exit(1)
+if not os.path.isfile(SHARP_JPEG):
+    print("注意：sharp 为上游原生包（无 sharp/jpeg.js）——P32 为 P5 纯 JS sharp 的条件项，本树未强制。")
 print("注意：P5（纯 JS 图片解析）、P10（bionic coreutils）")
 print("      需要改动内嵌负载的其他部分，见 docs/PITFALLS.md 对应条目。")
 PY

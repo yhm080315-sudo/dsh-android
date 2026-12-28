@@ -1,4 +1,4 @@
-# dsh-session-backup 0.1.1 — 会话导出 / 导入
+# dsh-session-backup 0.1.2 — 会话导出 / 导入
 
 给 AI 两个工具，不碰终端也能备份/恢复会话与附件：
 

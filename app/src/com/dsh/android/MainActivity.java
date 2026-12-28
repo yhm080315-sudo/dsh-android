@@ -110,6 +110,10 @@ public class MainActivity extends Activity implements NodeServer.Listener {
     private boolean webReloadTried;
     /** Invalidates the readiness probe of a resume that is no longer current. */
     private int readyCheckGeneration;
+    /** All-files permission gate: one automatic Settings trip per Activity instance. */
+    private boolean storageSettingsShown;
+    /** NodeServer is started once, after shared storage is usable. */
+    private boolean nodeServiceStarted;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -176,6 +180,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
             logLine("shizuku: permission listener unavailable: " + t);
         }
         reportPrivilege(false);
+        schedulePrivilegeReports();
         if (Build.VERSION.SDK_INT >= 23) {
             requestPermissions(new String[]{
                     "android.permission.READ_EXTERNAL_STORAGE",
@@ -194,13 +199,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         if (NodeServer.isRunning() && NodeServer.currentUrl() != null) {
             pendingUrl = NodeServer.currentUrl();
         }
-        Intent svc = new Intent(this, NodeServer.class);
-        svc.setAction(NodeServer.ACTION_START);
-        if (Build.VERSION.SDK_INT >= 26) {
-            startForegroundService(svc);
-        } else {
-            startService(svc);
-        }
+        ensureStorageAndStartServer();
     }
 
     /**
@@ -235,6 +234,24 @@ public class MainActivity extends Activity implements NodeServer.Listener {
             }
         }
         updatePrivilegeView();
+    }
+
+    /**
+     * The first root/Shizuku probe runs off the UI thread in DeviceShell.init, so
+     * the privilege line reported directly in onCreate can be stale. Re-read the
+     * cached routing a few times as that probe completes; this is what makes a
+     * KernelSU grant visible at startup without tapping 提权通道.
+     */
+    private void schedulePrivilegeReports() {
+        final long[] delays = { 400L, 1200L, 2500L, 4500L, 7000L, 10000L, 15000L };
+        for (long delay : delays) {
+            ui.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    reportPrivilege(false);
+                }
+            }, delay);
+        }
     }
 
     private void updatePrivilegeView() {
@@ -363,6 +380,35 @@ public class MainActivity extends Activity implements NodeServer.Listener {
      * the "All files access" special permission which the user must toggle in
      * Settings -- it cannot be granted from an in-app dialog.
      */
+    /**
+     * First-start gate: without All-files access the bundled node runtime cannot
+     * even read /storage/emulated/0/DSH (busybox exec fails with EACCES), so wait
+     * for the Settings grant before starting NodeServer. onResume calls back here
+     * after the user returns.
+     */
+    private void ensureStorageAndStartServer() {
+        if (Build.VERSION.SDK_INT >= 30
+                && !android.os.Environment.isExternalStorageManager()) {
+            if (!storageSettingsShown) {
+                storageSettingsShown = true;
+                logLine("storage gate: All-files access not granted; opening Settings");
+                requestStorageAccess();
+                reportStorageAccess();
+            }
+            return;
+        }
+        storageSettingsShown = false;
+        if (nodeServiceStarted) return;
+        nodeServiceStarted = true;
+        Intent svc = new Intent(this, NodeServer.class);
+        svc.setAction(NodeServer.ACTION_START);
+        if (Build.VERSION.SDK_INT >= 26) {
+            startForegroundService(svc);
+        } else {
+            startService(svc);
+        }
+    }
+
     private void requestStorageAccess() {
         try {
             if (Build.VERSION.SDK_INT >= 30
@@ -1267,6 +1313,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         applyBackgroundIfNeeded();
         // A grant may have landed while the app was in the background.
         reportPrivilege(false);
+        ensureStorageAndStartServer();
         try {
             IslandController.onActivityResumed(this);
         } catch (Throwable t) {

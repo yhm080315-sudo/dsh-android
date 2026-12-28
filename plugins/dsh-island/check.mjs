@@ -2,10 +2,10 @@
  * dsh-island 的离线自测：假 ctx、假 HTTP 桥、临时 DSH_HOME，不碰真机 / 真实 ~/.dsh。
  *
  * 覆盖：
- *   1. 事件映射：agent/status + tool/call/tool/result + request-error + assistant-stream
- *      + turn-stopping + turn/end + agent/error → thinking/tool/thinking/reconnecting/
- *      thinking/done/error；
- *   2. waterfall 事件（agent/pre-step、agent/request、agent/request-error）必须调用 next()
+ *   1. 事件映射：agent/status + tool/call/tool/result + request-finish（0.4.0+）
+ *      + assistant-stream + turn-stopping + turn/end + agent/error → thinking/tool/
+ *      thinking/reconnecting/thinking/done/error；
+ *   2. waterfall 事件（agent/pre-step、agent/request、agent/request-finish）必须调用 next()
  *      并把 next() 的结果原样返回，不能吞掉后续恢复策略；
  *   3. 流式 chunk 去重：几十个 chunk 只发一次 HTTP；
  *   4. 端口文件缺失 / 令牌文件缺失时静默跳过、不抛错；
@@ -125,15 +125,26 @@ async function main() {
 	const reqResult = await wfCtx.waterfall('agent/request', { agent, turn: 1, step: 1 });
 	check(reqResult === expected, 'agent/request waterfall 把后续返回值透传', 'request waterfall');
 	const errActions = [];
-	wfCtx.handlers.set('agent/request-error', [
-		(payload, next) => coreForWf.onRequestError(payload, next),
-		(payload, next) => { errActions.push(payload.failure.code); return Promise.resolve({ kind: 'retry' }); },
+	wfCtx.handlers.set('agent/request-finish', [
+		(payload, next) => coreForWf.onRequestFinish(payload, next),
+		(payload, next) => { errActions.push(payload.reason.kind); return Promise.resolve({ kind: 'retry' }); },
 	]);
-	const errResult = await wfCtx.waterfall('agent/request-error', {
-		agent, turn: 1, step: 1, provider: 'mock',
-		failure: { message: 'socket hang up', code: 'ECONNRESET' },
+	const errResult = await wfCtx.waterfall('agent/request-finish', {
+		agent, turn: 1, step: 1, config: { provider: 'mock', model: 'm' },
+		reason: { kind: 'error', failure: { message: 'socket hang up', code: 'ECONNRESET' } },
 	});
-	check(errActions.length === 1 && errResult?.kind === 'retry', 'agent/request-error 调用 next() 交给重试策略', 'request-error next');
+	check(errActions.length === 1 && errResult?.kind === 'retry', 'agent/request-finish(error) 调用 next() 交给重试策略', 'request-finish next');
+	const okActions = [];
+	wfCtx.handlers.set('agent/request-finish', [
+		(payload, next) => coreForWf.onRequestFinish(payload, next),
+		(payload, next) => { okActions.push(payload.reason.kind); return Promise.resolve(undefined); },
+	]);
+	const okResult = await wfCtx.waterfall('agent/request-finish', {
+		agent, turn: 1, step: 1, config: { provider: 'mock', model: 'm' },
+		reason: { kind: 'completed' },
+	});
+	check(okActions.length === 1 && okResult === undefined && last()?.state === 'thinking',
+		'agent/request-finish(completed) 透传 next() 且不进入重连态', `got ${JSON.stringify(last())}`);
 
 	// 正式 ctx：真的 HTTP 推送
 	await settle();
@@ -164,13 +175,13 @@ async function main() {
 	await settle();
 	check(last()?.state === 'thinking', 'tool/result → 回到 thinking', `got ${JSON.stringify(last())}`);
 
-	const reconnectPromise = ctx.waterfall('agent/request-error', {
-		agent, turn: 1, step: 1, provider: 'mock',
-		failure: { message: 'connection reset by peer', code: 'ECONNRESET' },
+	const reconnectPromise = ctx.waterfall('agent/request-finish', {
+		agent, turn: 1, step: 1, config: { provider: 'mock', model: 'm' },
+		reason: { kind: 'error', failure: { message: 'connection reset by peer', code: 'ECONNRESET' } },
 	});
 	await reconnectPromise;
 	await settle();
-	check(last()?.state === 'reconnecting' && last()?.detail.includes('重连'), 'request-error → reconnecting', `got ${JSON.stringify(last())}`);
+	check(last()?.state === 'reconnecting' && last()?.detail.includes('重连'), 'request-finish(error) → reconnecting', `got ${JSON.stringify(last())}`);
 
 	ctx.emit('agent/assistant-stream', { agent, frame: { type: 'start', attemptId: 'a2', revision: 1, turn: 1, step: 1 } });
 	await settle();

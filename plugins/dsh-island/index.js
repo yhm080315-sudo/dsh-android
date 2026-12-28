@@ -3,11 +3,12 @@
  *
  * 订阅 harness 的 agent 生命周期事件（`agent/status`、`agent/request`、
  * `agent/assistant-stream`、`agent/pre-step`、`agent/turn-stopping`、`agent/error`、
- * `agent/request-error`、`session/event`），归并成一个简单的状态机：
+ * `agent/request-finish`（DSH 0.4.0+；旧宿主仍保留 `agent/request-error`）、`session/event`），
+ * 归并成一个简单的状态机：
  *
  *   idle → thinking（请求/流式/无工具在跑）
  *        → tool（tool/call 开始，detail 带工具名与命令摘要；tool/result 结束回 thinking）
- *        → reconnecting（request-error / 流断开）
+ *        → reconnecting（request-finish 的 error/aborted 失败 / 流断开）
  *        → done（turn/end 成功） / error（agent/error）
  *
  * 每次状态变化 POST 到 App 的 loopback 桥：
@@ -306,6 +307,16 @@ export function createIslandCore({ send, now = Date.now }) {
 		publish('error', rec.errorDetail, '出错了', rec.startedAt);
 	}
 
+	/** 进入重连态；下一次 assistant-stream start / request / tool 会清掉它。 */
+	function markReconnect(agent, failure) {
+		const rec = record(agent && agent.id);
+		rec.reconnect = true;
+		rec.reconnectDetail = reconnectDetail(failure);
+		rec.active = true;
+		rec.errorDetail = '';
+		refresh();
+	}
+
 	/** 按优先级把当前活跃 agent 的现状折成一个状态并发布；历史错误不参与。 */
 	function refresh() {
 		const all = [...agents.values()];
@@ -423,13 +434,23 @@ export function createIslandCore({ send, now = Date.now }) {
 			if (!frame || frame.type === 'start' || frame.type === 'end') refresh();
 		},
 
+		/**
+		 * DSH 0.4.0：`agent/request-finish` 取代 `agent/request-error`，每次请求尝试结束都会
+		 * 派发（不管成功失败）。只有 `reason.kind` 为 `error` / `aborted` 的失败尝试才进入重连态，
+		 * 错误信息在 `reason.failure`（失败尝试必带）；其余结束原因原样把控制权交还后续策略。
+		 */
+		onRequestFinish(payload, next) {
+			const reason = payload && payload.reason;
+			if (reason && (reason.kind === 'error' || reason.kind === 'aborted')) {
+				markReconnect(payload && payload.agent, reason.failure);
+			}
+			// waterfall：必须调用 next() 并把结果原样返回，不能吞掉重试/恢复策略。
+			return next();
+		},
+
+		/** 兼容 DSH 0.2.x 宿主；0.4.0 起该事件已移除，不会触发。 */
 		onRequestError(payload, next) {
-			const rec = record(payload && payload.agent && payload.agent.id);
-			rec.reconnect = true;
-			rec.reconnectDetail = reconnectDetail(payload && payload.failure);
-			rec.active = true;
-			rec.errorDetail = '';
-			refresh();
+			markReconnect(payload && payload.agent, payload && payload.failure);
 			// 必须把控制权交还给 waterfall 上后续的恢复策略（默认 undefined = 终止并走 agent/error）。
 			return next();
 		},
@@ -565,6 +586,7 @@ export function apply(ctx, config = {}) {
 	on('agent/pre-step', (payload, next) => core.onPreStep(payload, next));
 	on('agent/request', (payload, next) => core.onRequest(payload, next));
 	on('agent/assistant-stream', (payload) => core.onAssistantStream(payload));
+	on('agent/request-finish', (payload, next) => core.onRequestFinish(payload, next));
 	on('agent/request-error', (payload, next) => core.onRequestError(payload, next));
 	on('agent/turn-stopping', (payload) => core.onTurnStopping(payload));
 	on('agent/error', (payload) => core.onError(payload));

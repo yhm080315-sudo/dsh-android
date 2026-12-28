@@ -4,8 +4,8 @@
 `/data/user/0/com.dsh.android/files/runtime/THIRD-PARTY-NOTICES.md`，App 的
 诊断页 `http://127.0.0.1:3097/` 也会把它原样打出来）。
 
-- App 版本：`1.0.19`（versionCode 10019）
-- 内嵌 DSH 运行时：`0.2.1-rc.2`
+- App 版本：`1.2.0`（versionCode 10200）
+- 内嵌 DSH 运行时：`0.4.0-rc.1`
 - 本文件由构建脚本随载荷一起打包；改动请改仓库里的
   `payload/THIRD-PARTY-NOTICES.md`，不要只改 APK 里的那一份。
 
@@ -23,7 +23,7 @@
   第三方若要把这个包单独拿出来用，需要先联系作者。
 - 位置：`dsh/node_modules/dsh-screen-operate/`（含 `OWNER.md`、`HANDOFF.md`）。
 
-### 1.2 `dsh-web-mobile` 3.0.5 — MIT
+### 1.2 `dsh-web-mobile` 3.3.7 — MIT
 
 - 作者：mexiaosh（`package.json` 的 `author` 字段；包内 `LICENSE` 的版权持有者写作
   `mexiaosqwq`，是同一作者的上游账号名，此处照录原文，未做改写）
@@ -275,6 +275,64 @@ SOFTWARE.
 ```
 
 ---
+
+### 1.4 `dsh-purge-community` 1.9.4 — MIT
+
+- 原项目/作者：小杨 / YuJunZhiXue（上游 dsh-purge）；社区分支维护者 kingcharleslzy-ai。
+- 在 App 里的用途：随包自带的社区版 Purge 插件；用户可在 Purge 面板应用补丁。
+- 许可：MIT。`LICENSE` 原文：
+
+```
+MIT License
+
+Copyright (c) 2026 小杨
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+- `NOTICE.md` 原文：
+
+```
+# Attribution
+
+dsh-purge Community is an independently maintained fork of **dsh-purge**, original author **小杨 / YuJunZhiXue**:
+https://github.com/YuJunZhiXue/dsh-purge
+
+Original copyright and MIT license remain in LICENSE. The repository preserves upstream history and source attribution. Upstream README text is retained under docs/upstream. This fork is free and not offered for paid resale; it is not endorsed by or an official release of the upstream author.
+
+The native settings UI was derived from the original 1.1.71 client and subsequently separated and integrated into this community distribution. Existing third-party notices under docs/redteam-upstream-LICENSE and docs/redteam-upstream-DISCLOSURE remain applicable to their respective material.
+
+Community contributors and their contributions are recorded in [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
+The test fixture `test/fixtures/agent-loop-022-native.json` contains method bodies from DeepSeek Harness `@deepseek-ai/dsh-agent-loop` 0.2.2-rc.1. Its original MIT license is preserved in `test/fixtures/agent-loop-022-LICENSE`. These methods are used only for isolated contract tests.
+
+
+## Bundled third-party LiangShen package
+
+The optional LiangShen integration redistributes the unmodified npm archive
+`@linxin666/dsh-liangshen@0.4.35` at `vendor/dsh-liangshen-0.4.35.tgz`, licensed under
+Apache-2.0. Its upstream LICENSE and NOTICE files are preserved inside the archive.
+Source and attribution: https://github.com/zhu1090093659/dsh-web . dsh-purge does not
+enable this preset by default and does not claim authorship of its code.
+```
+
+内嵌的 `vendor/dsh-liangshen-0.4.35.tgz`（`@linxin666/dsh-liangshen@0.4.35`）为 Apache-2.0，其 LICENSE/NOTICE 保留在该 tarball 内；redteam 上游材料适用 `docs/redteam-upstream-LICENSE`（MIT）与 `docs/redteam-upstream-DISCLOSURE`。这些文件均随插件 tgz 一起在 profile 中保留。
 
 ## 2. 已从载荷中移除的插件（不随本 APK 分发）
 

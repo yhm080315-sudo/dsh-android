@@ -35,11 +35,17 @@ D8_JAR="$PREFIX/usr/share/java/d8.jar"
 APKSIGNER_JAR="$PREFIX/usr/share/java/apksigner.jar"
 TERMUX_ZIPALIGN="${TERMUX_ZIPALIGN:-/data/user/0/com.termux/files/usr/bin/zipalign}"
 PLUGIN_DIR="$HERE/plugins/dsh-island"
-PLUGIN_VERSION="0.1.2"
+PLUGIN_VERSION="0.1.3"
 PLUGIN_TGZ="dsh-island-$PLUGIN_VERSION.tgz"
 SESSION_BACKUP_DIR="$HERE/plugins/dsh-session-backup"
-SESSION_BACKUP_VERSION="0.1.1"
+SESSION_BACKUP_VERSION="0.1.2"
 SESSION_BACKUP_TGZ="dsh-session-backup-$SESSION_BACKUP_VERSION.tgz"
+ATTACHMENT_DIR="$HERE/plugins/dsh-attachment-maintenance"
+ATTACHMENT_VERSION="0.1.2"
+ATTACHMENT_TGZ="dsh-attachment-maintenance-$ATTACHMENT_VERSION.tgz"
+SPEECH_DIR="$HERE/plugins/dsh-speech-sherpa"
+SPEECH_VERSION="0.1.3"
+SPEECH_TGZ="dsh-speech-sherpa-$SPEECH_VERSION.tgz"
 
 run_java() {
     env LD_LIBRARY_PATH="$PREFIX/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$JAVA" "$@"
@@ -74,9 +80,7 @@ extract_from_orig() {
 }
 
 mkdir -p "$APP/assets/plugins" "$APP/assets/probes" "$APP/libs" "$APP/jni/lib/arm64-v8a"
-for rel in assets/runtime.tar.gz assets/probes/tsys.bin \
-           assets/plugins/dsh-attachment-maintenance-0.1.1.tgz \
-           assets/plugins/dsh-speech-sherpa-0.1.2.tgz; do
+for rel in assets/runtime.tar.gz assets/probes/tsys.bin; do
     dest="$APP/$rel"
     if [ ! -s "$dest" ]; then
         echo "  missing app/$rel, extracting from ORIG_APK"
@@ -97,7 +101,7 @@ for jar in sherpa-onnx-classes.jar kotlin-stdlib.jar; do
     fi
 done
 
-echo "== 打包内置插件 tgz（dsh-island / dsh-session-backup） =="
+echo "== 打包内置插件 tgz（island / session-backup / attachment-maintenance / speech-sherpa） =="
 pack_plugin() {
     local dir="$1" tgz="$2"
     local stage
@@ -110,9 +114,15 @@ pack_plugin() {
     rm -rf "$stage"
     ls -la "$APP/assets/plugins/$tgz"
 }
-rm -f "$APP/assets/plugins/dsh-island-"*.tgz "$APP/assets/plugins/dsh-session-backup-"*.tgz
+rm -f \
+    "$APP/assets/plugins/dsh-island-"*.tgz \
+    "$APP/assets/plugins/dsh-session-backup-"*.tgz \
+    "$APP/assets/plugins/dsh-attachment-maintenance-"*.tgz \
+    "$APP/assets/plugins/dsh-speech-sherpa-"*.tgz
 pack_plugin "$PLUGIN_DIR" "$PLUGIN_TGZ"
 pack_plugin "$SESSION_BACKUP_DIR" "$SESSION_BACKUP_TGZ"
+pack_plugin "$ATTACHMENT_DIR" "$ATTACHMENT_TGZ"
+pack_plugin "$SPEECH_DIR" "$SPEECH_TGZ"
 
 echo "== 载荷指纹 / RUNTIME_STAMP =="
 RUNTIME_SHA=$(sha256sum "$APP/assets/runtime.tar.gz" | cut -d' ' -f1)

@@ -6,6 +6,8 @@
 装一个 APK 就能用：**不需要 Termux、不需要 proot、不需要电脑**。运行时（Node、bash、ripgrep、coreutils）全部内嵌在 APK 里。
 设备操控（看屏幕/点按/输入）需要一条提权通道。**不装任何东西也能用**：打开无障碍 + 授权一次投屏即可；想要更省事可以装 Shizuku；有 root 也支持。详见「设备能力」一节。
 
+> **1.2.0（DSH 0.4.0-rc.1）**：内置 `dsh-purge-community` 1.9.4，`dsh-plugin-memory` 不随包发布。升级说明与文件校验见 [docs/RELEASE-1.2.0.md](docs/RELEASE-1.2.0.md)。
+
 > **1.1.0 更换了官方签名证书。** 从 1.0.26 及更早版本升级不能覆盖安装；卸载旧版会清空 App 私有数据（会话、附件等）。升级前请先导出/打包会话——步骤见 [v1.1.0 Release](https://github.com/yhm080315-sudo/dsh-android/releases/tag/v1.1.0)。
 
 > **状态**：可用。已在小米 2509FPN0BC / Android 17 上验证（截屏、点按、文件读写、图片上传、插件系统均正常）。
@@ -78,13 +80,13 @@ bash scripts/build-app.sh
 `AndroidManifest.xml` 和文档都从它读，不在两处各写一遍。
 
 ```
-APP_VERSION=1.1.0           本项目版本（对应 Git tag v1.1.0）
-APP_VERSION_CODE=10100       Android versionCode（= 1*10000 + 1*100 + 0；清单里也要改，aapt2 的 --version-code 只在清单没写时生效）
-DSH_VERSION=0.2.2-rc.5       内嵌的 DeepSeek Harness 版本
+APP_VERSION=1.2.0           本项目版本（对应 Git tag v1.2.0）
+APP_VERSION_CODE=10200       Android versionCode（= 1*10000 + 2*100 + 0；清单里也要改，aapt2 的 --version-code 只在清单没写时生效）
+DSH_VERSION=0.4.0-rc.1       内嵌的 DeepSeek Harness 版本
 ```
 
-APK 的 `versionName` 把两层都带上：**`1.1.0+dsh.0.2.2-rc.5`**，
-产物名为 `DSH-Android-v1.1.0-dsh0.2.2-rc.5.apk`。
+APK 的 `versionName` 把两层都带上：**`1.2.0+dsh.0.4.0-rc.1`**，
+产物名为 `DSH-Android-v1.2.0-dsh0.4.0-rc.1.apk`。
 应用启动日志里也会打一行 `versions: app … · dsh …`——
 报 bug 时看这行就知道是哪一层的版本。
 
@@ -96,7 +98,7 @@ APK 的 `versionName` 把两层都带上：**`1.1.0+dsh.0.2.2-rc.5`**，
 ```
 
 ```bash
-apksigner verify --print-certs DSH-Android-v1.1.0-dsh0.2.2-rc.5.apk | grep "SHA-256 digest"
+apksigner verify --print-certs DSH-Android-v1.2.0-dsh0.4.0-rc.1.apk | grep "SHA-256 digest"
 ```
 
 ⚠️ **装过官方 APK 的人无法用自己构建的 APK 覆盖升级**——签名不同，Android 会拒绝安装，
@@ -351,14 +353,16 @@ mkdir -p /sdcard/DSH/.dsh-state && touch /sdcard/DSH/.dsh-state/NO-BACKUP
 **(a) 本仓库不含任何第三方插件源码。** `app/`、`patches/`、`scripts/`、`tools/` 只有本项目
 自己的 MIT 代码；插件不提交进仓库。
 
-**(b) 但发布的 APK 里确实带着两个插件**，它们随载荷（`assets/runtime.tar.gz`）打进包，
-源码不在本仓库（下表还留着一个已移除的，用删除线标出）：
+**(b) 1.2.0 发布的 APK 里带的第三方/随包插件**（源码不在本仓库，除 `plugins/` 下的四个自有插件）：
 
 | APK 内的插件 | 许可 | 用途 / 说明 |
 |---|---|---|
+| `dsh-purge-community` 1.9.4 | **MIT**（原始作者 小杨 / YuJunZhiXue；社区分支 kingcharleslzy-ai） | 随包自带。保留 `LICENSE`、`NOTICE.md`、`CONTRIBUTORS.md` 与内嵌 LiangShen 的 Apache-2.0 声明；NOTICE 声明非上游官方/背书，且免费、不提供付费转售。详见 `THIRD-PARTY.md` 与 `payload/THIRD-PARTY-NOTICES.md` |
 | `dsh-screen-operate` 0.1.5 | **未声明 —— 许可待作者确认** | 本机识屏与操作，核心功能。`package.json` 没有 `license` 字段，包内也没有 `LICENSE`；拿到作者明确许可前不构成对外再分发授权 |
-| ~~`dsh-boot-animation` 0.4.2~~ | ~~BSD-3-Clause~~ | 片头动画，纯装饰。**自 1.0.19-beta16 起已从载荷移除**（用户要求）。白屏自愈探针曾以为依赖它注入的 `window.__DSH_BOOT__`，实测那个全局是外壳 HTML 自己写的（`dsh-client-modules`），探针现改为按 `#root` 的渲染内容判断 |
-| `dsh-web-mobile` 3.0.5 | **MIT**（作者 mexiaosh） | **手机端界面适配**：把 Web UI 在竖屏/窄屏上排成可用布局，不是可选装饰——没有它手机浏览器里是桌面宽度界面；已随附 MIT 全文（版权行照录包内 `LICENSE`） |
+| ~~`dsh-boot-animation` 0.4.2~~ | ~~BSD-3-Clause~~ | 片头动画，纯装饰。**自 1.0.19-beta16 起已从载荷移除**（用户要求） |
+| `dsh-web-mobile` 3.3.7 | **MIT**（作者 mexiaosh） | **手机端界面适配**：把 Web UI 在竖屏/窄屏上排成可用布局，不是可选装饰。1.2.0 包含模型/推理菜单在 Android WebView 上的纵向定位修复；MIT 全文随包保留 |
+
+**`dsh-plugin-memory` 不随 1.2.0 发布包分发**——它是可选的本地安装插件；需要的人可在自己的 profile 中安装。
 
 许可义务以上面的 `THIRD-PARTY-NOTICES.md` / [THIRD-PARTY.md](THIRD-PARTY.md) 为准。
 

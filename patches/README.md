@@ -62,3 +62,27 @@ bash patches/apply-payload-patches.sh <目录>      # 或指定任意 runtime �
 `os=android`，于是所有 `linux` 平台包被跳过）。安装时必须显式
 `--os=linux --cpu=arm64`，否则 `@koromix/koffi-linux-arm64`、`sherpa-onnx-linux-arm64`、
 `node-addon-require-builtin-linux-arm64-*` 会全部缺失。
+
+## 0.4.0-rc.1 适配（2026-12-28）
+
+`apply-payload-patches.sh` 已按 0.4.0-rc.1 的上游结构重排锚点/落点（详见
+`runtime/PATCH-STATUS.md` 与脚本内注释）。要点：
+
+- **P11 落点搬家**：`publish()` 从 `dsh-fs-local` 移到 `dsh-util-file-operations`，
+  且 `dsh-exec-host/lib/daemon.js` 里嵌了一份同源副本 —— 两处都打。
+- **P24 落点搬家**：凭据解析收口到 `@deepseek-ai/dsh-credentials` 的
+  `resolveCredentialRef()`（`dsh-deepseek-auth` 的 api-key 链读它）；
+  `dsh-llm-deepseek` 不再有 `managedCredential`。
+- **P25 note 变更**：0.4.0 上游 import 已含 `rename`，旧 note（`realpath, rename`）
+  会把未打的树误判成已打过；现只补 `copyFile`/`writeFile`。
+- **P20b/P28g 合并**：0.4.0 重写租约模块文档；两段注释合并为一条 P20b。
+- **P22b/P22c、P23、P31a、P34a、P35b（控制器 / FileOpenTarget）、P35c（预览页 /
+  宿主侧 502）、P36（presented / changes）、P39b** 已按 0.4.0 新代码重锚；
+  **P35c 宿主侧**改用 `ctx.desktopFiles.open()/hostDesktop()`（旧
+  `sessionController.openWorkspacePath/workspaceDesktop` 在 0.4.0 已不存在）。
+- **P32 条件项**：干净 0.4.0 树是上游原生 sharp（无 `sharp/jpeg.js`），P32 不强制；
+  按 P5 换入旧纯 JS sharp（0.35.5-purejs，自带 P32 修复）后三条自动读作「已打过」
+  并重新纳入 MUST。
+- **P32 前置（P5）**：载荷组装时要把旧载荷的纯 JS sharp 拷进来替换上游 `sharp`
+  （原版改名 `sharp.glibc-original`）；P12 优先用载荷自带的 `usr/bin/rg`（bionic），
+  干净 npm 树里没有它时会退回 `ripgrep-linux-arm64` 并打印警告。

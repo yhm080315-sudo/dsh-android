@@ -295,9 +295,31 @@ public class NodeServer extends Service {
      * app updates -- previous installs went into the runtime and were lost on
      * every upgrade.
      */
+    /**
+     * Side-load inbox, isolated by package.
+     *
+     * The formal app keeps /sdcard/DSH/plugins. Beta builds use their own inbox
+     * (plugins-beta2 for com.dsh.android.beta2) so tarballs left for the formal
+     * profile never leak into a fresh beta profile -- that leak installed the old
+     * dsh-purge 1.1.85 and dsh-whale-widget alongside the bundled 1.9.4 packages.
+     */
+    private File sideLoadedInbox() {
+        String pkg = getPackageName();
+        // Split the literal: the beta build sed-renames every occurrence of the
+        // formal package name in this source, which would make the beta build
+        // match this branch and read the formal inbox too.
+        if (("com.dsh." + "android").equals(pkg)) {
+            return new File("/sdcard/DSH/plugins");
+        }
+        String tag = pkg.startsWith("com.dsh.android.")
+                ? pkg.substring("com.dsh.android.".length())
+                : pkg.replace('.', '-');
+        return new File("/sdcard/DSH/plugins-" + tag);
+    }
+
     private void installSideLoadedPlugins(File web) {
         File modules = new File(web, "node_modules");
-        File inbox = new File("/sdcard/DSH/plugins");
+        File inbox = sideLoadedInbox();
         File[] tarballs = inbox.listFiles();
         if (tarballs == null || tarballs.length == 0) {
             return;
@@ -766,6 +788,10 @@ public class NodeServer extends Service {
 
         ensurePluginRows(web);
 
+        // DSH 0.4 的语音服务在可选 bundle 里；老 profile 的 bundle 列表没有它，
+        // 不补的话 speech-sherpa 永远 pending（waiting for service: speechToText）。
+        ensureVoiceBundle(web);
+
         // speechToText 的 defaultProvider 指向本机 provider，并关掉 Android 上必挂的 sensevoice。
         ensureSpeechRows(web);
 
@@ -888,6 +914,13 @@ public class NodeServer extends Service {
              */
             "dsh-boot-animation",
             /*
+             * The old standalone purge plugin was replaced by the
+             * dsh-purge-community bundle in 1.2.0. Its insert row must go even
+             * when the old package is still present in the profile's node_modules
+             * (see namesRemovedPlugin's legacy-purge exception).
+             */
+            "dsh-purge",
+            /*
              * dsh-web-mobile is deliberately NOT here. It was listed once (MIT, and
              * judged "layout tweak only"), but that judgement was wrong: it is the
              * phone-UI adaptation, and a build that prunes its row boots into a
@@ -988,6 +1021,60 @@ public class NodeServer extends Service {
         } catch (Throwable t) {
             logLine("plugin rows failed: " + t);
         }
+    }
+
+    /**
+     * DSH 0.4 moved the voice-input services into an optional bundle, and the
+     * 1.2.0 client ships dsh-purge-community instead of the legacy dsh-purge
+     * bundle. New profiles get both from the patched official template; migrate
+     * existing profiles here before the speech rows are written.
+     *
+     * dsh-plugin-memory is deliberately NOT added: it is not shipped with 1.2.0.
+     * A profile that already lists it (local installs) keeps its entry.
+     */
+    private void ensureVoiceBundle(File web) {
+        File pkg = new File(web, "package.json");
+        if (!pkg.isFile()) return;
+        try {
+            String s = readFile(pkg);
+            String voice = "@deepseek-ai/dsh-experimental-voice-input-bundle";
+            String purge = "dsh-purge-community";
+            boolean changed = false;
+            if (s.contains("\"dsh-purge\"")) {
+                s = s.replace("\"dsh-purge\"", "\"" + purge + "\"");
+                changed = true;
+                logLine("profile bundle: migrated dsh-purge -> " + purge);
+            }
+            if (!s.contains("\"" + purge + "\"")) {
+                String next = addBundleAfterWebApp(s, purge);
+                if (next != null) {
+                    s = next;
+                    changed = true;
+                    logLine("profile bundle: added " + purge);
+                }
+            }
+            if (!s.contains("\"" + voice + "\"")) {
+                String next = addBundleAfterWebApp(s, voice);
+                if (next != null) {
+                    s = next;
+                    changed = true;
+                    logLine("profile bundle: added " + voice);
+                }
+            }
+            if (changed) writeFile(pkg, s);
+        } catch (Throwable t) {
+            logLine("voice bundle patch failed: " + t);
+        }
+    }
+
+    /** Insert a profile bundle after the first web-app entry, or null when absent. */
+    private String addBundleAfterWebApp(String s, String bundle) {
+        int bundles = s.indexOf("\"bundles\"");
+        String webApp = "\"@deepseek-ai/dsh-web-app\"";
+        int at = s.indexOf(webApp, bundles < 0 ? 0 : bundles);
+        if (at < 0) return null;
+        int end = at + webApp.length();
+        return s.substring(0, end) + ",\n        \"" + bundle + "\"" + s.substring(end);
     }
 
     /**
@@ -1141,6 +1228,12 @@ public class NodeServer extends Service {
                 if (!gone.equals(value)) {
                     continue;
                 }
+                if ("dsh-purge".equals(gone)) {
+                    // 1.2.0 replaces it with dsh-purge-community; drop the old row even
+                    // though the old package directory may still be loadable.
+                    logLine("prune: removing legacy dsh-purge row (replaced by dsh-purge-community)");
+                    return true;
+                }
                 String mine = userInstalledAt(gone, web);
                 if (mine != null) {
                     logLine("prune: keeping " + gone + " row (user-installed at " + mine + ")");
@@ -1206,8 +1299,8 @@ public class NodeServer extends Service {
      * after the name has to start a version, so `dsh-boot-animation-extra-1.0.0.tgz`
      * is a different package and is left alone.
      */
-    private static File sideLoadedEntry(String name) {
-        File[] entries = new File("/sdcard/DSH/plugins").listFiles();
+    private File sideLoadedEntry(String name) {
+        File[] entries = sideLoadedInbox().listFiles();
         if (entries == null) {
             return null;
         }
@@ -2564,6 +2657,10 @@ public class NodeServer extends Service {
         Map<String, String> env = pb.environment();
         applyRuntimeEnv(env, prefixDir(), binDir(), home, tmp);
         env.put("NODE_ENV", "production");
+        // DSH 0.4 asks xdg-user-dir for the first-use workspace; Android has no
+        // xdg-user-dir. The host patch reads this path instead, so the default
+        // Workspace opens as the same DSH directory the sessions run in.
+        env.put("DSH_ANDROID_DEFAULT_WORKSPACE", cwd.getAbsolutePath());
 
         // The profile needs its node_modules view in place before the harness
         // composes its client plugin graph.

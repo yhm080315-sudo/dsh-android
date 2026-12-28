@@ -1,4 +1,4 @@
-# dsh-speech-sherpa 0.1.0
+# dsh-speech-sherpa 0.1.3
 
 DSH on Android 的本机语音识别 provider。音频不出设备，识别不产生任何云端调用费。
 

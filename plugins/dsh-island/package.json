@@ -1,6 +1,6 @@
 {
   "name": "dsh-island",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "Android 灵动岛/胶囊工作状态：订阅 harness 的 agent 事件，把思考/执行命令/重连/完成/出错推给 App 的 /device/island。",
@@ -24,6 +24,6 @@
     "README.md"
   ],
   "peerDependencies": {
-    "@deepseek-ai/dsh-agent": ">=0.2.2-0 <0.3.0"
+    "@deepseek-ai/dsh-agent": ">=0.2.2-0 <0.5.0-0"
   }
 }
