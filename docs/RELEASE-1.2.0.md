@@ -15,7 +15,6 @@
 - 首次启动缺少「所有文件访问」权限时不再直接启动失败：自动进入系统授权页，授权返回后启动服务。
 - 首次默认工作区改为指向 `/storage/emulated/0/DSH`（通过 `DSH_ANDROID_DEFAULT_WORKSPACE`），不再依赖 Android 上不存在的 `xdg-user-dir`。
 - 开启官方 voice-input bundle，`dsh-speech-sherpa` 不再 pending；输入栏显示麦克风按钮（实际 ASR 需用户自行测试）。
-- beta 侧载收件箱按包名隔离：正式包仍用 `/sdcard/DSH/plugins`，beta 包用 `/sdcard/DSH/plugins-beta2`，旧侧载插件不再混入 beta profile。
 - 正式包随包自带 `dsh-purge-community` 1.9.4（MIT）。
 
 ## 升级注意

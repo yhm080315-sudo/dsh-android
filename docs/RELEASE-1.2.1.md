@@ -28,7 +28,6 @@
 - 内置 `dsh-island` 0.1.3、`dsh-session-backup` 0.1.2、`dsh-attachment-maintenance` 0.1.2、`dsh-speech-sherpa` 0.1.3。
 - 随包内置 `dsh-purge-community` 1.9.4（MIT）；升级时旧 `dsh-purge` bundle 自动迁移为 `dsh-purge-community`，旧插入行清理。
 - 启用官方 `@deepseek-ai/dsh-experimental-voice-input-bundle`；`dsh-speech-sherpa` 不再 pending，输入栏显示麦克风。
-- 侧载收件箱按包名隔离：正式包用 `/sdcard/DSH/plugins`，beta 包用 `/sdcard/DSH/plugins-beta2`。
 
 ## 升级注意
 
