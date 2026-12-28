@@ -27,7 +27,6 @@
 
 - 内置 `dsh-island` 0.1.3、`dsh-session-backup` 0.1.2、`dsh-attachment-maintenance` 0.1.2、`dsh-speech-sherpa` 0.1.3。
 - 随包内置 `dsh-purge-community` 1.9.4（MIT）；升级时旧 `dsh-purge` bundle 自动迁移为 `dsh-purge-community`，旧插入行清理。
-- `dsh-plugin-memory` **不随包发布**。已有本地 profile 可继续安装/升级（0.4 需 0.22.4）。
 - 启用官方 `@deepseek-ai/dsh-experimental-voice-input-bundle`；`dsh-speech-sherpa` 不再 pending，输入栏显示麦克风。
 - 侧载收件箱按包名隔离：正式包用 `/sdcard/DSH/plugins`，beta 包用 `/sdcard/DSH/plugins-beta2`。
 
@@ -36,7 +35,6 @@
 - 从 1.1.0 覆盖安装不需要卸载；登录/会话/记忆/工作区数据应保留。
 - 升级后进入 Purge 面板重新点一次「应用」并重启 DSH 服务；新 runtime 解包后补丁需要重新落盘。
 - 1.2.1 重新解包 runtime，覆盖安装后 Purge 同样需要重新应用并重启。
-- 本地 memory 建议使用 0.22.4（不随包）。
 - 首次安装会要求「所有文件访问」权限，授权后自动继续。
 
 ## 许可
